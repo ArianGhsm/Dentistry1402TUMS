@@ -15,7 +15,7 @@ function dent_exams_apply_orthodontics_midterm_sample_catalog_overrides(array $b
         return $bank;
     }
     $course = dent_exams_orthodontics_midterm_sample_course();
-    if (dent_exams_orthodontics_midterm_sample_questions() === []) {
+    if (dent_exams_orthodontics_midterm_sample_questions() === [] || dent_exams_orthodontics_final_sample_questions() === []) {
         return $bank;
     }
     $courses[$course['slug']] = $course;

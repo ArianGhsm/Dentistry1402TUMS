@@ -4013,6 +4013,9 @@
     }
 
     function clampCorrectIndex(value, optionCount) {
+        if (value === null || value === undefined || value === "") {
+            return null;
+        }
         var parsed = Number(value);
         if (!Number.isInteger(parsed) || parsed < 0 || parsed >= optionCount) {
             return null;

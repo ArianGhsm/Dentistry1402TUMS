@@ -70,6 +70,7 @@ section "Exam content quality"
 "$PYTHON_BIN" scripts/build_diagnostics3_midterm_sample_data.py --check || fail "build_diagnostics3_midterm_sample_data.py --check"
 "$PHP_BIN" scripts/test_diagnostics3_midterm_payment_and_sample.php || fail "test_diagnostics3_midterm_payment_and_sample.php"
 "$PYTHON_BIN" scripts/build_orthodontics_midterm_sample_data.py --check || fail "build_orthodontics_midterm_sample_data.py --check"
+"$PYTHON_BIN" scripts/build_orthodontics_final_sample_data.py --check || fail "build_orthodontics_final_sample_data.py --check"
 "$PHP_BIN" scripts/test_orthodontics_midterm_sample.php || fail "test_orthodontics_midterm_sample.php"
 
 section "Exam catalog timeline and navigation consistency"
