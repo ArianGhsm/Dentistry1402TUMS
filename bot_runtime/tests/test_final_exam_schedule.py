@@ -16,12 +16,31 @@ PAYLOAD = {"success": True, "eligible": True, "revision": "a" * 24,
 class FinalExamScheduleTests(TestCase):
     def test_full_screen_and_cohort(self):
         screen = final_exam_schedule_screen(PAYLOAD)
-        for text in ("برنامه امتحانات نظری", "چهارشنبه ۱۴۰۵/۰۹/۱۸", "۱۴:۳۰", "آمفی‌تئاتر ۴۰۰ نفره"):
+        for text in ("برنامه امتحانات", "چهارشنبه ۱۴۰۵/۰۹/۱۸", "۱۴:۳۰", "آمفی‌تئاتر ۴۰۰ نفره"):
             self.assertIn(text, screen.text)
             self.assertIn(text, screen.text.rich_html)
         self.assertIn("<table bordered striped compact>", screen.text.rich_html)
         self.assertIn("تعداد امتحانات: ۱", screen.text.rich_html)
         self.assertNotIn(ROW["title"], final_exam_schedule_screen({"eligible": False, "rows": [ROW]}).text)
+
+    def test_practical_exam_in_final_timetable(self):
+        practical = dict(ROW, title="جراحی عملی ۲", startsAt="2027-01-13T11:15:00+03:30", typeLabel="آزمون عملی")
+        payload = dict(PAYLOAD, rows=[practical, ROW], midtermRows=[])
+        screen = final_exam_schedule_screen(payload)
+        for text in ("جراحی عملی ۲", "چهارشنبه ۱۴۰۵/۱۰/۲۳", "۱۱:۱۵"):
+            self.assertIn(text, screen.text)
+            self.assertIn(text, screen.text.rich_html)
+        self.assertNotIn("برنامه امتحانات نظری", screen.text)
+        self.assertLess(screen.text.index(ROW["title"]), screen.text.index(practical["title"]))
+        reminder = academic_notification_text({"source": "academic-term7-final-exam", "title": "یادآوری", "meta": {"academicFinalExamRows": [practical]}})
+        self.assertIn("آزمون عملی", reminder.rich_html)
+
+    def test_exit_exam_unknown_venue(self):
+        row = dict(ROW, title="بیماری‌های دهان عملی ۱ – پایان بخش", startsAt="2027-01-17T08:00:00+03:30", location="اعلام نشده", typeLabel="آزمون عملی")
+        screen = final_exam_schedule_screen(dict(PAYLOAD, rows=[ROW, row]))
+        for text in (row["title"], "یکشنبه ۱۴۰۵/۱۰/۲۷", "۰۸:۰۰", "اعلام نشده"):
+            self.assertIn(text, screen.text)
+            self.assertIn(text, screen.text.rich_html)
 
     def test_hub_and_daily(self):
         screen = classops_home_screen([], {"eligible": True})
