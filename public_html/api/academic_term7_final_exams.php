@@ -14,6 +14,7 @@ function dent_term7_final_exams(): array
         ['perio-theory-1', '2027-01-02', '07:15', 'پریو نظری ۱'],
         ['ortho-theory-1', '2027-01-11', '13:00', 'ارتو نظری ۱'],
         ['surgery-practical-2', '2027-01-13', '11:15', 'جراحی عملی ۲', 'آزمون عملی'],
+        ['oral-disease-practical-1-exit', '2027-01-17', '08:00', 'بیماری‌های دهان عملی ۱ – پایان بخش', 'آزمون عملی', 'اعلام نشده'],
         ['research-methods-2', '2027-01-20', '10:00', 'روش تحقیق ۲'],
         ['diagnostic-3', '2027-01-25', '08:30', 'تشخیصی ۳'],
         ['partial-theory', '2027-01-30', '12:00', 'مبانی پروتز پارسیل نظری'],
@@ -43,7 +44,7 @@ function dent_term7_exam_rows(array $schedule, string $typeLabel): array
             'localDate' => $date, 'startsAt' => $start->format(DATE_ATOM),
             'jalaliDate' => dent_term7_jalali_key($start),
             'weekdayLabel' => dent_term7_weekday_label((int) $start->format('N')),
-            'start' => $time, 'location' => 'آمفی‌تئاتر ۴۰۰ نفره',
+            'start' => $time, 'location' => $entry[5] ?? 'آمفی‌تئاتر ۴۰۰ نفره',
             'typeLabel' => $entry[4] ?? $typeLabel,
         ];
     }

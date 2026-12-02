@@ -35,6 +35,13 @@ class FinalExamScheduleTests(TestCase):
         reminder = academic_notification_text({"source": "academic-term7-final-exam", "title": "یادآوری", "meta": {"academicFinalExamRows": [practical]}})
         self.assertIn("آزمون عملی", reminder.rich_html)
 
+    def test_exit_exam_unknown_venue(self):
+        row = dict(ROW, title="بیماری‌های دهان عملی ۱ – پایان بخش", startsAt="2027-01-17T08:00:00+03:30", location="اعلام نشده", typeLabel="آزمون عملی")
+        screen = final_exam_schedule_screen(dict(PAYLOAD, rows=[ROW, row]))
+        for text in (row["title"], "یکشنبه ۱۴۰۵/۱۰/۲۷", "۰۸:۰۰", "اعلام نشده"):
+            self.assertIn(text, screen.text)
+            self.assertIn(text, screen.text.rich_html)
+
     def test_hub_and_daily(self):
         screen = classops_home_screen([], {"eligible": True})
         labels = [b["text"] for row in screen.keyboard["inline_keyboard"] for b in row]
