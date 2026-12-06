@@ -33,7 +33,7 @@ from .ui import (
     payment_success_push_screen,
     payment_owner_success_push_screen,
 )
-from .persian_datetime import to_persian_digits
+from .persian_datetime import gregorian_to_jalali, tehran_timezone, to_persian_digits
 from .navid import decode_image_data_uri, local_now, send_daily_challenge
 from .protected_media import ProtectedMediaDispatcher
 from .subscription_booklet_delivery import dispatch_verified_subscription_booklets
@@ -51,6 +51,19 @@ def configure_profile_safely(api, platform_name: str) -> bool:
         return False
 
 
+def _seminar_notification_expired(notification: dict, now: datetime | None = None) -> bool:
+    key = str(notification.get("sourceKey") or "")
+    prefix = "oral-seminar-r2-department-20261118-v1:"
+    if not key.startswith(prefix):
+        return False
+    parts = key[len(prefix):].split(":")
+    if len(parts) != 3 or parts[2] not in {"month", "week", "day", "today"}:
+        return False
+    local = (now or datetime.now(tehran_timezone())).astimezone(tehran_timezone())
+    today = "%04d/%02d/%02d" % gregorian_to_jalali(local.date())
+    return parts[1] < today or (parts[1] == today and local.strftime("%H:%M") >= "08:15")
+
+
 def dispatch_notification_batch(*, settings, api, state: BotState, site_api: SiteApiClient) -> dict[str, int]:
     counts = {"claimed": 0, "sent": 0, "acknowledged": 0, "failed": 0, "canceled": 0}
     result = site_api.claim_notification_deliveries(
@@ -59,20 +72,26 @@ def dispatch_notification_batch(*, settings, api, state: BotState, site_api: Sit
     )
     deliveries = [item for item in result.get("deliveries", []) if isinstance(item, dict)]
     counts["claimed"] = len(deliveries)
+    acknowledgements = []
+    def ack(delivery_id: str, delivered: bool, reason: str = "") -> None:
+        if delivery_id:
+            acknowledgements.append({"deliveryId": delivery_id, "delivered": delivered, "reasonCode": reason})
+
     for delivery in deliveries:
         delivery_id = str(delivery.get("deliveryId") or "")
         notification = dict(delivery.get("notification") or {})
         source = str(notification.get("source") or "").strip().lower()
         source_key = str(notification.get("sourceKey") or "").strip().lower()
+        if delivery_id and state.has_notification_delivery(delivery_id):
+            ack(delivery_id, True)
+            continue
         if source == "exams" or source_key.startswith("exam-resume-"):
             counts["canceled"] += 1
-            if delivery_id:
-                site_api.ack_notification_delivery(
-                    settings.owner_id,
-                    delivery_id,
-                    delivered=False,
-                    reason_code="EXAM_REMINDER_RETIRED",
-                )
+            ack(delivery_id, False, "EXAM_REMINDER_RETIRED")
+            continue
+        if _seminar_notification_expired(notification):
+            counts["canceled"] += 1
+            ack(delivery_id, False, "SEMINAR_EXPIRED")
             continue
         try:
             chat_id = int(str(delivery.get("chatId") or ""))
@@ -80,17 +99,7 @@ def dispatch_notification_batch(*, settings, api, state: BotState, site_api: Sit
             chat_id = 0
         if not delivery_id or chat_id <= 0 or not str(notification.get("id") or ""):
             counts["failed"] += 1
-            if delivery_id:
-                site_api.ack_notification_delivery(
-                    settings.owner_id,
-                    delivery_id,
-                    delivered=False,
-                    reason_code="INVALID_DELIVERY",
-                )
-            continue
-        if state.has_notification_delivery(delivery_id):
-            site_api.ack_notification_delivery(settings.owner_id, delivery_id, delivered=True)
-            counts["acknowledged"] += 1
+            ack(delivery_id, False, "INVALID_DELIVERY")
             continue
         ref = state.remember_notification(str(notification["id"]))
         screen = notification_push_screen(notification, ref, platform=settings.platform)
@@ -99,19 +108,33 @@ def dispatch_notification_batch(*, settings, api, state: BotState, site_api: Sit
             api.send(chat_id, screen.text, screen.keyboard)
             state.mark_notification_delivery(delivery_id)
             counts["sent"] += 1
-            site_api.ack_notification_delivery(settings.owner_id, delivery_id, delivered=True)
-            counts["acknowledged"] += 1
+            ack(delivery_id, True)
         except BotApiError:
             counts["failed"] += 1
+            ack(delivery_id, False, "BOT_SEND_FAILED")
+
+    # Send all already-leased messages before touching the large shared ACK store.
+    # Durable local receipts make retry after a failed website ACK idempotent.
+    if acknowledgements:
+        batch_ack = getattr(site_api, "ack_notification_deliveries", None)
+        if callable(batch_ack):
             try:
-                site_api.ack_notification_delivery(
-                    settings.owner_id,
-                    delivery_id,
-                    delivered=False,
-                    reason_code="BOT_SEND_FAILED",
-                )
-            except SiteApiError:
-                pass
+                response = batch_ack(settings.owner_id, acknowledgements)
+                counts["acknowledged"] = len({
+                    str(item.get("deliveryId") or "") for item in response.get("results", [])
+                    if isinstance(item, dict) and item.get("found") and item.get("delivered")
+                })
+            except SiteApiError as error:
+                logging.warning("Notification batch ACK deferred code=%s", error.code)
+        else:
+            for item in acknowledgements:
+                try:
+                    site_api.ack_notification_delivery(settings.owner_id, item["deliveryId"],
+                        delivered=item["delivered"], reason_code=item["reasonCode"])
+                    if item["delivered"]:
+                        counts["acknowledged"] += 1
+                except SiteApiError as error:
+                    logging.warning("Notification ACK deferred code=%s", error.code)
     return counts
 
 

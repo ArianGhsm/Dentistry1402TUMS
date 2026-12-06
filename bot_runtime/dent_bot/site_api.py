@@ -260,6 +260,9 @@ class SiteApiClient:
             reasonCode=reason_code,
         )
 
+    def ack_notification_deliveries(self, owner_id: int, results: list[dict]) -> dict:
+        return self.request("ackNotificationDeliveriesV1", owner_id, results=results)
+
     def claim_account_disconnect_deliveries(self, owner_id: int, *, limit: int = 10) -> dict:
         return self.request(
             "claimAccountDisconnectDeliveriesV1",

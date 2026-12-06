@@ -633,6 +633,37 @@ try {
             && ($personalPresentationRows[0]['presentationPartners'] ?? []) === ['دانشجوی ب'],
         'Personal Oral Disease presentation is embedded in both reminder fallback and structured schedule row'
     );
+    // A verified, finalized department schedule is authoritative for group 1–5;
+    // a compensatory presentation must be visible even without a regular class.
+    $seminarDir = DENT_SERVER_ONLY_ROOT . '/seminar';
+    mkdir($seminarDir, 0700, true);
+    file_put_contents($seminarDir . '/reminders.php', <<<'FIXTURE'
+<?php
+function sem_read_store(): array { return ['responses'=>['40211272992'=>['status'=>'confirmed']]]; }
+function sem_department_mode(array $state): bool { return true; }
+function sem_group_for_student(string $id): ?int { return $id === '40211272992' ? 1 : null; }
+function dent_term7_seminar_final_public_rows(string $id): array {
+    return $id !== '40211272992' ? [] : [['group'=>1,'jalaliDate'=>'1405/10/20','weekdayLabel'=>'یکشنبه',
+        'topic'=>'موضوع رسمی بخش','partnerNames'=>['دانشجوی الف'],'classStart'=>'08:15','classEnd'=>'11:15','compensatory'=>true]];
+}
+FIXTURE
+    );
+    $departmentPresentation = dent_term7_oral_disease_public_rows_for_student($studentB);
+    term7_assert(count($departmentPresentation)===1 && $departmentPresentation[0]['topic']==='موضوع رسمی بخش'
+        && $departmentPresentation[0]['group']===1, 'Final department registry supersedes legacy group 6–10 source');
+    $compensatoryDay = dent_term7_resolve_jalali('1405/10/20', 7, []);
+    $compensatoryDay['practicalMorning'] = [];
+    $compensatoryDay['practicalAfternoon'] = [];
+    $compensatorySummary = dent_term7_summary_body($compensatoryDay, $studentB);
+    $compensatoryRows = array_values(array_filter(dent_term7_ordered_schedule_rows($compensatoryDay, $studentB),
+        static fn($r)=>($r['presentationTopic']??'')==='موضوع رسمی بخش'));
+    term7_assert(str_contains($compensatorySummary, 'ارائهٔ جبرانی') && str_contains($compensatorySummary,'موضوع رسمی بخش')
+        && count($compensatoryRows)===1 && $compensatoryRows[0]['start']==='08:15'
+        && $compensatoryRows[0]['presentationPartners']===['دانشجوی الف'], 'Compensatory department presentation appears in structured and text reminders without ordinary class');
+    term7_assert(dent_term7_oral_disease_public_rows_for_student($studentA)[0]['topic']==='Basic lesion',
+        'Earlier rotation legacy schedule remains intact');
+    unlink($seminarDir . '/reminders.php');
+
     $oralHealthAliasImport = dent_term7_import_oral_health_rotation_a([
         ['name' => 'بردیا باطبی', 'weekday' => 3],
     ], true);

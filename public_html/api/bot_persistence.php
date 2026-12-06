@@ -269,7 +269,10 @@ function dent_bot_persistence_preserve_previous(string $path, string $raw, int $
     $directory = dent_bot_persistence_backup_directory($path);
     dent_ensure_directory($directory);
     $hash = hash('sha256', $raw);
-    $compressed = function_exists('gzencode') ? gzencode($raw, 9) : false;
+    // The notification outbox is a hot 55 MB store on production. Preserve
+    // the same lossless recovery generation while reducing time under lock.
+    $level = basename($path) === 'bot_notification_deliveries.json' ? 1 : 9;
+    $compressed = function_exists('gzencode') ? gzencode($raw, $level) : false;
     $useGzip = is_string($compressed) && $compressed !== '' && function_exists('gzdecode');
     $backupPayload = $useGzip ? $compressed : $raw;
     $extension = $useGzip ? '.json.gz' : '.json';

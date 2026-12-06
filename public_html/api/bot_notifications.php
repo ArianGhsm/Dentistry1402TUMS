@@ -208,6 +208,17 @@ function dent_bot_notification_delivery_matches_student(array $record, string $s
     return false;
 }
 
+/** A delayed presentation reminder must not arrive after the practical starts. */
+function dent_bot_seminar_notification_expired(array $notification, int $now): bool
+{
+    if (preg_match('~^oral-seminar-r2-department-20261118-v1:[0-9]{8,14}:([0-9]{4}/[0-9]{2}/[0-9]{2}):(month|week|day|today)$~D', (string) ($notification['sourceKey'] ?? ''), $match) !== 1) {
+        return false;
+    }
+    $local = (new DateTimeImmutable('@' . $now))->setTimezone(new DateTimeZone(DENT_TERM7_TIMEZONE));
+    $today = dent_term7_jalali_key($local);
+    return $match[1] < $today || ($match[1] === $today && $local->format('H:i') >= DENT_TERM7_PRACTICAL_MORNING_START);
+}
+
 function dent_bot_claim_notification_deliveries(string $platform, array $payload): array
 {
     [$platform] = dent_bot_identity($platform, (string) ($payload['platformUserId'] ?? ''));
@@ -273,6 +284,13 @@ function dent_bot_claim_notification_deliveries(string $platform, array $payload
             if ($status === 'delivered' || $status === 'failed' || ($status === 'leased' && (int) ($delivery['leaseUntil'] ?? 0) > $now)) {
                 continue;
             }
+            if (dent_bot_seminar_notification_expired($delivery['notificationPayload'], $now)) {
+                $delivery['status'] = 'failed';
+                $delivery['leaseUntil'] = 0;
+                $delivery['reasonCode'] = 'SEMINAR_EXPIRED';
+                $store['deliveries'][$deliveryKey] = $delivery;
+                continue;
+            }
             if ($attempts >= $maxAttempts) {
                 $delivery['status'] = 'failed';
                 $delivery['leaseUntil'] = 0;
@@ -311,7 +329,7 @@ function dent_bot_claim_notification_deliveries(string $platform, array $payload
                 if (!dent_bot_notification_delivery_matches_student($record, $studentNumber)) {
                     continue;
                 }
-                if (notifications_record_is_retired_exam_reminder($record)) {
+                if (notifications_record_is_retired_exam_reminder($record) || dent_bot_seminar_notification_expired($record, $now)) {
                     continue;
                 }
                 if (dent_term7_notification_is_suppressed_for_user($record, $user)) {
@@ -391,34 +409,68 @@ function dent_bot_claim_notification_deliveries(string $platform, array $payload
     return ['success' => true, 'deliveries' => array_values($claimed['deliveries'] ?? [])];
 }
 
-function dent_bot_ack_notification_delivery(string $platform, array $payload): array
+/** Legacy single acknowledgements and bounded batch acknowledgements share one transaction. */
+function dent_bot_apply_notification_acks(array &$store, string $platform, array $items): array
 {
-    [$platform] = dent_bot_identity($platform, (string) ($payload['platformUserId'] ?? ''));
-    $deliveryId = trim((string) ($payload['deliveryId'] ?? ''));
-    $delivered = filter_var($payload['delivered'] ?? false, FILTER_VALIDATE_BOOLEAN);
-    $reasonCode = dent_clean_text((string) ($payload['reasonCode'] ?? ''), 60);
-    if (preg_match('/^nd-[a-f0-9]{32}$/', $deliveryId) !== 1) {
-        dent_error('شناسه تحویل نامعتبر است.', 422, ['code' => 'INVALID_DELIVERY_ID']);
-    }
-
-    dent_bot_delivery_stores_ensure_migrated();
-    $updated = dent_bot_notification_delivery_store_with_lock(static function (array &$store) use ($deliveryId, $platform, $delivered, $reasonCode): array {
-        foreach ($store['deliveries'] ?? [] as $key => $delivery) {
-            if (!is_array($delivery) || (string) ($delivery['deliveryId'] ?? '') !== $deliveryId || (string) ($delivery['platform'] ?? '') !== $platform) {
-                continue;
-            }
-            $retired = !$delivered && $reasonCode === 'EXAM_REMINDER_RETIRED';
-            $delivery['status'] = $delivered ? 'delivered' : ($retired ? 'failed' : 'pending');
+    $results = [];
+    foreach ($store['deliveries'] ?? [] as $key => $delivery) {
+        if (!is_array($delivery) || (string) ($delivery['platform'] ?? '') !== $platform) continue;
+        $deliveryId = (string) ($delivery['deliveryId'] ?? '');
+        if (!isset($items[$deliveryId])) continue;
+        $item = $items[$deliveryId];
+        $alreadyDelivered = ($delivery['status'] ?? '') === 'delivered';
+        if (!$alreadyDelivered) {
+            $delivered = (bool) $item['delivered'];
+            $reasonCode = (string) $item['reasonCode'];
+            $terminal = !$delivered && in_array($reasonCode, ['EXAM_REMINDER_RETIRED', 'SEMINAR_EXPIRED'], true);
+            $delivery['status'] = $delivered ? 'delivered' : ($terminal ? 'failed' : 'pending');
             $delivery['leaseUntil'] = 0;
             $delivery['deliveredAt'] = $delivered ? dent_iso_now() : '';
             $delivery['reasonCode'] = $delivered ? '' : $reasonCode;
             $store['deliveries'][$key] = $delivery;
-            return ['found' => true];
         }
-        return ['found' => false];
-    }, 'ack-notification-delivery');
-    if (empty($updated['found'])) {
+        // A delayed negative ACK cannot erase a previously confirmed receipt.
+        $results[$deliveryId] = ['deliveryId' => $deliveryId, 'found' => true, 'delivered' => ($delivery['status'] ?? '') === 'delivered'];
+    }
+    foreach ($items as $deliveryId => $item) {
+        if (!isset($results[$deliveryId])) $results[$deliveryId] = ['deliveryId' => $deliveryId, 'found' => false, 'delivered' => false];
+    }
+    return ['results' => array_values($results)];
+}
+
+function dent_bot_ack_notification_deliveries(string $platform, array $payload): array
+{
+    [$platform] = dent_bot_identity($platform, (string) ($payload['platformUserId'] ?? ''));
+    $items = is_array($payload['results'] ?? null) ? array_values($payload['results']) : [];
+    if ($items === [] || count($items) > 20) {
+        dent_error('فهرست تأیید تحویل نامعتبر است.', 422, ['code' => 'INVALID_DELIVERY_ACK_BATCH']);
+    }
+    $normalized = [];
+    foreach ($items as $item) {
+        $deliveryId = is_array($item) ? trim((string) ($item['deliveryId'] ?? '')) : '';
+        if (preg_match('/^nd-[a-f0-9]{32}$/D', $deliveryId) !== 1 || isset($normalized[$deliveryId])) {
+            dent_error('شناسه تحویل نامعتبر است.', 422, ['code' => 'INVALID_DELIVERY_ID']);
+        }
+        $normalized[$deliveryId] = ['delivered' => filter_var($item['delivered'] ?? false, FILTER_VALIDATE_BOOLEAN),
+            'reasonCode' => dent_clean_text((string) ($item['reasonCode'] ?? ''), 60)];
+    }
+    dent_bot_delivery_stores_ensure_migrated();
+    $updated = dent_bot_notification_delivery_store_with_lock(
+        static fn(array &$store): array => dent_bot_apply_notification_acks($store, $platform, $normalized),
+        'ack-notification-deliveries-batch'
+    );
+    return ['success' => true, 'results' => $updated['results']];
+}
+
+function dent_bot_ack_notification_delivery(string $platform, array $payload): array
+{
+    $result = dent_bot_ack_notification_deliveries($platform, [
+        'platformUserId' => $payload['platformUserId'] ?? '',
+        'results' => [$payload],
+    ]);
+    $item = $result['results'][0] ?? [];
+    if (empty($item['found'])) {
         dent_error('تحویل اعلان پیدا نشد.', 404, ['code' => 'DELIVERY_NOT_FOUND']);
     }
-    return ['success' => true, 'deliveryId' => $deliveryId, 'delivered' => $delivered];
+    return ['success' => true, 'deliveryId' => $item['deliveryId'], 'delivered' => $item['delivered']];
 }

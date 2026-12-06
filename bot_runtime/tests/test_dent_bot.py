@@ -599,6 +599,53 @@ class DentBotTests(unittest.TestCase):
             finally:
                 state.close()
 
+    def test_notification_batch_ack_failure_does_not_drop_later_sends(self) -> None:
+        class Settings:
+            owner_id = 10
+            platform = "telegram"
+            notification_batch_size = 10
+
+        class DeliveryApi:
+            def __init__(self):
+                self.calls = []
+            def claim_notification_deliveries(self, _owner_id, *, limit):
+                return {"deliveries": [
+                    {"deliveryId": "nd-" + letter * 32, "chatId": "20",
+                     "notification": {"id": "nt-" + letter, "title": "خبر", "body": "متن"}}
+                    for letter in ("a", "b")
+                ]}
+            def ack_notification_deliveries(self, _owner_id, results):
+                self.calls.append(results)
+                if len(self.calls) == 1:
+                    raise SiteApiError("unavailable", code="SITE_UNAVAILABLE")
+                return {"results": [{**r, "found": True} for r in results]}
+
+        for platform in ("telegram", "bale"):
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as directory:
+                Settings.platform = platform
+                state = BotState(Path(directory) / "state.sqlite3")
+                api = FakeApi()
+                site = DeliveryApi()
+                try:
+                    first = dispatch_notification_batch(settings=Settings(), api=api, state=state, site_api=site)
+                    self.assertEqual(first["sent"], 2)
+                    self.assertEqual(first["acknowledged"], 0)
+                    self.assertEqual(len(site.calls[0]), 2)
+                    second = dispatch_notification_batch(settings=Settings(), api=api, state=state, site_api=site)
+                    self.assertEqual(second["sent"], 0)
+                    self.assertEqual(second["acknowledged"], 2)
+                    self.assertEqual(len(api.sent), 2)
+                finally:
+                    state.close()
+
+    def test_seminar_reminder_never_sent_after_start(self) -> None:
+        from dent_bot.runtime import _seminar_notification_expired
+        from dent_bot.persian_datetime import tehran_timezone
+        notice = {"sourceKey": "oral-seminar-r2-department-20261118-v1:40211272991:1405/09/15:today"}
+        tz = tehran_timezone()
+        self.assertFalse(_seminar_notification_expired(notice, datetime(2026, 12, 6, 8, 14, tzinfo=tz)))
+        self.assertTrue(_seminar_notification_expired(notice, datetime(2026, 12, 6, 8, 15, tzinfo=tz)))
+
     def test_notification_dispatch_cancels_retired_exam_reminder_on_both_platforms(self) -> None:
         class Settings:
             owner_id = 10

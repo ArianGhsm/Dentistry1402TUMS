@@ -675,6 +675,26 @@ function dent_term7_clock_sort_value(string $clock): int
     return ((int) $match[1] * 60) + (int) $match[2];
 }
 
+/** A confirmed department presentation can fall on a compensatory date without
+ * the ordinary practical event. Both structured and text summaries reuse it. */
+function dent_term7_ensure_personal_presentation_event(array $groups, ?array $presentation): array
+{
+    if ($presentation === null || empty($presentation['classStart']) || empty($presentation['classEnd'])) return $groups;
+    foreach ($groups as $events) {
+        foreach ($events as $event) {
+            if (($event['slug'] ?? '') === 'oral-disease-practical-1') return $groups;
+        }
+    }
+    $groups['practicalMorning'][] = [
+        'slug' => 'oral-disease-practical-1',
+        'title' => 'بیماری‌های دهان عملی ۱ — ' . (!empty($presentation['compensatory']) ? 'ارائهٔ جبرانی' : 'ارائهٔ سمینار'),
+        'start' => (string) $presentation['classStart'],
+        'end' => (string) $presentation['classEnd'],
+    ];
+    usort($groups['practicalMorning'], static fn(array $a, array $b): int => dent_term7_clock_sort_value((string) ($a['start'] ?? '')) <=> dent_term7_clock_sort_value((string) ($b['start'] ?? '')));
+    return $groups;
+}
+
 function dent_term7_ordered_schedule_rows(array $resolved, string $studentNumber = ''): array
 {
     $groups = dent_term7_enriched_event_groups($resolved);
@@ -684,6 +704,7 @@ function dent_term7_ordered_schedule_rows(array $resolved, string $studentNumber
     $personalPresentation = $studentNumber !== '' && $jalaliDate !== ''
         ? dent_term7_oral_disease_public_presentation_on_date($studentNumber, $jalaliDate)
         : null;
+    $groups = dent_term7_ensure_personal_presentation_event($groups, $personalPresentation);
     $append = static function (array $events, string $kind, string $period) use (&$rows, &$ordinal, $personalPresentation): void {
         foreach ($events as $event) {
             if (!is_array($event)) {
@@ -765,10 +786,6 @@ function dent_term7_event_display_location(array $event): string
 function dent_term7_summary_body(array $resolved, string $studentNumber = ''): string
 {
     $groups = dent_term7_enriched_event_groups($resolved);
-    $theory = $groups['theory'];
-    $morning = $groups['practicalMorning'];
-    $afternoon = $groups['practicalAfternoon'];
-
     $lines = [];
     $closureReason = trim((string) ($resolved['practicalClosureReason'] ?? ''));
     if ($closureReason !== '') {
@@ -779,6 +796,10 @@ function dent_term7_summary_body(array $resolved, string $studentNumber = ''): s
     $personalPresentation = $studentNumber !== '' && $jalaliDate !== ''
         ? dent_term7_oral_disease_public_presentation_on_date($studentNumber, $jalaliDate)
         : null;
+    $groups = dent_term7_ensure_personal_presentation_event($groups, $personalPresentation);
+    $theory = $groups['theory'];
+    $morning = $groups['practicalMorning'];
+    $afternoon = $groups['practicalAfternoon'];
     $appendEvents = static function (array &$target, array $events) use ($personalPresentation): void {
         foreach ($events as $event) {
             $target[] = '• ' . dent_to_fa_digits((string) ($event['title'] ?? ''));

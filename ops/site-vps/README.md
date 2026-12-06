@@ -280,3 +280,14 @@ sudo ./ops/site-vps/verify-site.sh
 - استفاده از archive تاریخی به‌عنوان runbook فعلی؛
 - duplicate کردن Nginx logs در logrotate اختصاصی پروژه؛
 - اعلام موفقیت deploy فقط با `200` صفحهٔ عمومی و بدون data/service health.
+
+
+## Oral-medicine seminar reconciliation
+
+The protected seminar registry remains authoritative for finalized department groups.
+Install the versioned seminar-reliable-reminders.php only into the existing
+protected seminar runtime. The systemd timer checks delivery state every ten
+minutes (Asia/Tehran, persistent); it retains original receipt IDs, stops
+retries at presentation start, creates the morning phase, and reports unresolved
+delivery to the owner. The service uses the existing locked notification outbox
+and canonical identity links. Never overwrite the department registry.
