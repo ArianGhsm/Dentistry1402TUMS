@@ -1617,6 +1617,9 @@ function dent_bot_service_dispatch(array $payload): array
     if ($action === 'ackNotificationDelivery') {
         return dent_bot_ack_notification_delivery($platform, $payload);
     }
+    if ($action === 'ackNotificationDeliveriesV1') {
+        return dent_bot_ack_notification_deliveries($platform, $payload);
+    }
     $link = dent_bot_link_for_identity($platform, $platformUserId);
     $user = dent_bot_linked_user($platform, $platformUserId);
     $authComplete = dent_bot_link_auth_complete($link);

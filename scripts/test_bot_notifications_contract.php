@@ -81,6 +81,22 @@ try {
         'Mark-read returns the same notification as read'
     );
 
+    $tz = new DateTimeZone('Asia/Tehran');
+    $seminar = ['sourceKey'=>'oral-seminar-r2-department-20261118-v1:40211272991:1405/09/15:today'];
+    notification_contract_assert(!dent_bot_seminar_notification_expired($seminar, (new DateTimeImmutable('2026-12-06 08:14:00',$tz))->getTimestamp())
+        && dent_bot_seminar_notification_expired($seminar, (new DateTimeImmutable('2026-12-06 08:15:00',$tz))->getTimestamp()), 'Seminar push expires at actual presentation start');
+    $idA='nd-'.str_repeat('a',32); $idB='nd-'.str_repeat('b',32); $idC='nd-'.str_repeat('c',32);
+    $fixture=['deliveries'=>['a'=>['deliveryId'=>$idA,'platform'=>'telegram','status'=>'leased','leaseUntil'=>123],
+        'b'=>['deliveryId'=>$idB,'platform'=>'telegram','status'=>'delivered','deliveredAt'=>'2026-12-06T07:00:00+03:30'],
+        'c'=>['deliveryId'=>$idC,'platform'=>'bale','status'=>'leased']]];
+    $acks=[$idA=>['delivered'=>true,'reasonCode'=>''],$idB=>['delivered'=>false,'reasonCode'=>'BOT_SEND_FAILED'],
+        $idC=>['delivered'=>true,'reasonCode'=>'']];
+    $out=dent_bot_apply_notification_acks($fixture,'telegram',$acks);
+    notification_contract_assert($fixture['deliveries']['a']['status']==='delivered' && $fixture['deliveries']['a']['leaseUntil']===0
+        && $fixture['deliveries']['b']['deliveredAt']==='2026-12-06T07:00:00+03:30'
+        && $fixture['deliveries']['c']['status']==='leased' && !$out['results'][2]['found'],
+        'Batch ACK is platform-isolated and delayed negative ACK cannot erase a delivery receipt');
+
     $cleanMeta = notifications_clean_meta([
         'academicScheduleRows' => [
             [

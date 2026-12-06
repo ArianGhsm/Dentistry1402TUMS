@@ -387,8 +387,46 @@ function dent_term7_oral_disease_presentations_for_student(string $studentNumber
     return array_values(is_array($source['presentations'][$studentNumber] ?? null) ? $source['presentations'][$studentNumber] : []);
 }
 
+/**
+ * The finalized department registry owns groups 1–5. The legacy imported
+ * presentations remain authoritative only for the earlier groups 6–10.
+ * Reuse the seminar domain's validated rows instead of mirroring its data.
+ */
+function dent_term7_department_seminar_public_rows(string $studentNumber): ?array
+{
+    $module = DENT_SERVER_ONLY_ROOT . '/seminar/reminders.php';
+    if (!is_file($module)) return null;
+    require_once $module;
+    $registry = sem_read_store();
+    if (!sem_department_mode($registry)) return null;
+    $group = sem_group_for_student($studentNumber);
+    if ($group === null && !isset($registry['responses'][$studentNumber])) return null;
+    $rows = [];
+    foreach (dent_term7_seminar_final_public_rows($studentNumber) as $row) {
+        $partners = array_values($row['partnerNames']);
+        $rows[] = [
+            'group' => (int) $row['group'],
+            'jalaliDate' => (string) $row['jalaliDate'],
+            'weekdayLabel' => (string) $row['weekdayLabel'],
+            'topic' => (string) $row['topic'],
+            'partners' => $partners,
+            'partnerLabel' => $partners === [] ? 'انفرادی' : implode('، ', $partners),
+            'classStart' => (string) $row['classStart'],
+            'classEnd' => (string) $row['classEnd'],
+            'compensatory' => !empty($row['compensatory']),
+        ];
+    }
+    return $rows;
+}
+
 function dent_term7_oral_disease_public_rows_for_student(string $studentNumber, ?array $state = null): array
 {
+    $studentNumber = dent_normalize_student_number($studentNumber);
+    if ($studentNumber === '') return [];
+    if ($state === null) {
+        $department = dent_term7_department_seminar_public_rows($studentNumber);
+        if ($department !== null) return $department;
+    }
     $rows = dent_term7_oral_disease_presentations_for_student($studentNumber, $state);
     if ($rows === []) return [];
     $userStore = dent_load_user_store();
