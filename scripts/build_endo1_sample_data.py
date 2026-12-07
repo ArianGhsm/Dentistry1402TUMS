@@ -52,6 +52,10 @@ def mcq(name,expected,unscored):
     return result
 def reconstructed():
     source=(DATA/'endo1_reconstructed_source.txt').read_text(encoding='utf-8-sig')
+    appendix=source.split('فهرست منابع جزوات و کلاس‌ها',1)[1]
+    chunks=re.split(r'(?m)^منبع ([۰-۹]+(?:-الف)?):[ \t]*',appendix)
+    links={key:re.findall(r'https://[^\s]+',chunk) for key,chunk in zip(chunks[1::2],chunks[2::2])}
+    assert len(links)==11 and all(links.values())
     blocks=re.split(r'(?m)^سؤال (\d+)\s*$',source)
     results=[]
     for num,body in zip(blocks[1::2],blocks[2::2]):
@@ -69,6 +73,11 @@ def reconstructed():
         m=re.search(r'(?m)^قابلیت پاسخ‌دهی(?: از جزوه)?:',refs)
         assert m
         ref=refs[:m.start()].strip()
+        # Exact reference numbering in the supplied answer sheet, in question order.
+        source_ids=['۱ ۲','۱','۱ ۲','۸','۸','۳','۳','۳','۳','۴','۴','۳ ۴','۴','۴','۶ ۶-الف','۶ ۶-الف','۶-الف','۷','۷ ۵','۷','۹','۹','۹','۵','۵','۵ ۷','۶ ۶-الف ۱۰','۱۰']
+        ids=source_ids[n-1].split()
+        assert all(key in links for key in ids),n
+        ref+='\n'+'\n'.join(url for key in ids for url in links[key])
         status=refs[m.start():].strip()
         stem='صورت احتمالی اول: '+q1.strip()+'\n\nصورت احتمالی دوم: '+question2
         if n==27:
