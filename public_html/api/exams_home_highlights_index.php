@@ -9,7 +9,7 @@ function dent_exams_home_highlights_index(): array
 {
     return array (
   'schemaVersion' => 1,
-  'sourceSignature' => 'aaa327f19e4a710e5f305a113d6137339bbec56fa1a057a2b6e44229649cc8d6',
+  'sourceSignature' => '028e92e2ad1e32a260e26a4c6961bcb8ee0e0660da380cb807b4986b95111a08',
   'defaultCatalogKey' => 'shared',
   'catalogByCohort' => 
   array (
@@ -26,6 +26,25 @@ function dent_exams_home_highlights_index(): array
       0 => 
       array (
         'catalogKey' => 'shared',
+        'slug' => 'endo-theory-1-final-sample',
+        'title' => 'نمونه‌سؤالات پایان‌ترم اندو نظری ۱',
+        'shortTitle' => 'نمونه‌سؤالات اندو نظری ۱',
+        'cardDescription' => '۳۱ سؤال چهارگزینه‌ای میان‌ترم و پایان‌ترم و ۲۸ شماره بازسازی احتمالی از پاسخنامه سال قبل؛ با پاسخ تشریحی و منابع.',
+        'heroDescription' => 'سه مجموعه برای آمادگی پایان‌ترم اندو نظری ۱: ۱۸ سؤال میان‌ترم، ۱۳ سؤال پایان‌ترم و ۲۸ شماره بازسازی احتمالی شامل ۵۶ صورت پیشنهادی. کلید علمی مستقل، اختلاف با اسکن، منابع و نکات آموزشی جداگانه مشخص شده‌اند. بازسازی‌ها و سؤال‌های مبهم نمره ندارند. سال دقیق آزمون‌ها در فایل‌ها مشخص نشده است.',
+        'addedAt' => '2026-12-07T22:55:00+03:30',
+        'path' => '/exams/endo-theory-1-final-sample/',
+        'stats' => 
+        array (
+          'examCount' => 3,
+        ),
+        'curriculum' => 
+        array (
+          'finalExam' => NULL,
+        ),
+      ),
+      1 => 
+      array (
+        'catalogKey' => 'shared',
         'slug' => 'orthodontics-theory-1-midterm-sample',
         'title' => 'نمونه‌سؤالات ارتودانتیکس نظری ۱',
         'shortTitle' => 'نمونه‌سؤالات ارتودانتیکس نظری ۱',
@@ -36,25 +55,6 @@ function dent_exams_home_highlights_index(): array
         'stats' => 
         array (
           'examCount' => 2,
-        ),
-        'curriculum' => 
-        array (
-          'finalExam' => NULL,
-        ),
-      ),
-      1 => 
-      array (
-        'catalogKey' => 'shared',
-        'slug' => 'diagnostics-3-midterm-sample',
-        'title' => 'نمونه‌سؤالات میان‌ترم تشخیصی ۳',
-        'shortTitle' => 'نمونه‌سؤالات تشخیصی ۳',
-        'cardDescription' => '۴۴ سؤال میان‌ترم با پاسخ مستقل، کلید علامت‌خورده در اسکن، بررسی تک‌تک گزینه‌ها، رفرنس جلسه و مرور آموزشی.',
-        'heroDescription' => '۴۴ سؤال نمونهٔ میان‌ترم تشخیصی ۳ همراه با کلید اسکن، پاسخ علمی مستقل، علت درست یا غلط بودن هر گزینه و ارجاع به جزوه. سؤال‌های ۲۳، ۲۴ و ۳۰ به علت ابهام در کلید و سؤال ۳۹ به علت در دسترس نبودن تصویر اصلی، فقط برای مطالعه نمایش داده می‌شوند و در محاسبهٔ نمره لحاظ نمی‌شوند.',
-        'addedAt' => '2026-11-17T23:24:00+03:30',
-        'path' => '/exams/diagnostics-3-midterm-sample/',
-        'stats' => 
-        array (
-          'examCount' => 1,
         ),
         'curriculum' => 
         array (
