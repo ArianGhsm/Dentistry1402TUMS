@@ -138,36 +138,38 @@ foreach ([
     }
 }
 
-// Dr. Bahrami's session 13 moved from Wednesday 18 Azar to Monday 16 Azar.
-// The class representative subsequently confirmed 07:00–08:00.
-// Do not silently move or cancel any independent theory class.
-$movedMonday = dent_term7_resolve_jalali('1405/09/16', 1, []);
-$movedWednesday = dent_term7_resolve_jalali('1405/09/18', 3, []);
-$movedRows = array_values(array_filter(
-    dent_term7_ordered_schedule_rows($movedMonday),
-    static fn(array $event): bool => str_contains((string) ($event['title'] ?? ''), 'رست و جایگاه رست')
-));
-$assert(count($movedRows) === 1, 'Moved partial session appears exactly once on Monday 16 Azar');
-if (count($movedRows) === 1) {
-    $assert(
-        ($movedRows[0]['instructor'] ?? '') === 'دکتر بهرامی'
-            && ($movedRows[0]['start'] ?? 'x') === '07:00'
-            && ($movedRows[0]['end'] ?? 'x') === '08:00',
-        'Moved Dr Bahrami class preserves instructor and representative-confirmed time'
-    );
+// The two postponed partial theory sessions share the original source dates.
+foreach ([
+    ['1405/09/11', 3, null, null],
+    ['1405/09/16', 1, null, null],
+    ['1405/09/18', 3, 12, 'دکتر حاجی محمودی'],
+    ['1405/09/23', 1, 13, 'دکتر بهرامی'],
+] as [$date, $weekday, $expectedSession, $instructor]) {
+    $resolved = dent_term7_resolve_jalali($date, $weekday, []);
+    $rows = array_values(array_filter(
+        dent_term7_enriched_event_groups($resolved)['theory'],
+        static fn(array $e): bool => ($e['slug'] ?? '') === 'partial-basics-theory'
+    ));
+    $rendered = array_values(array_filter(
+        dent_term7_ordered_schedule_rows($resolved),
+        static fn(array $e): bool => str_contains((string) ($e['title'] ?? ''), 'مبانی پارسیل نظری')
+    ));
+    $assert(count($rendered) === ($expectedSession === null ? 0 : 1), "Partial notification rows on {$date}");
+    $assert(count($rows) === ($expectedSession === null ? 0 : 1), "Partial occurrence count on {$date}");
+    if ($expectedSession !== null && count($rows) === 1) {
+        $assert(($rows[0]['sessionNumber'] ?? null) === $expectedSession
+            && ($rows[0]['instructor'] ?? '') === $instructor
+            && ($rows[0]['start'] ?? '') === '07:00'
+            && ($rows[0]['end'] ?? '') === '08:00'
+            && ($rows[0]['sessionMode'] ?? '') === 'in_person', "Partial instructor, time and mode on {$date}");
+    }
 }
-$assert(
-    array_values(array_filter($movedWednesday['theory'] ?? [], static fn(array $e): bool => ($e['slug'] ?? '') === 'partial-basics-theory')) === [],
-    'Moved partial class absent from Wednesday 18 Azar'
-);
 $syllabus = classops_term7_syllabus_catalog()['partial-basics-theory']['sessions'];
-$session13 = array_values(array_filter($syllabus, static fn(array $e): bool => (int) ($e['sessionNumber'] ?? 0) === 13));
-$assert(count($session13) === 1
-    && ($session13[0]['dates'] ?? []) === ['1405/09/16']
-    && ($session13[0]['rescheduledFrom'] ?? '') === '1405/09/18'
-    && ($session13[0]['sourceDate'] ?? '') === '05/09/18',
-    'Single traceable source-date correction feeds class and reminder timetable'
-);
+foreach ([[12, '1405/09/11', '1405/09/18'], [13, '1405/09/18', '1405/09/23']] as [$number, $from, $to]) {
+    $rows = array_values(array_filter($syllabus, static fn(array $e): bool => (int) ($e['sessionNumber'] ?? 0) === $number));
+    $assert(count($rows) === 1 && ($rows[0]['dates'] ?? []) === [$to]
+        && ($rows[0]['rescheduledFrom'] ?? '') === $from, "Traceable source-date correction for partial session {$number}");
+}
 
 // One-off diagnostic session 18 (Shakib) moves onto the existing Sunday slot.
 $diagnosticSessions = array_values(array_filter(
