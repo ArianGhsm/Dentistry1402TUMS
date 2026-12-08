@@ -73,7 +73,7 @@ def exam_schedule_parts(rows: list[dict], heading: str, *, subtitle: str = "",
 
 
 def final_exam_schedule_screen(payload: dict, *, category: str = "all", now: datetime | None = None) -> Screen:
-    heading = "📝 برنامه امتحانات نظری"
+    heading = "📝 برنامه امتحانات"
     if category == "final":
         heading = "📝 برنامه امتحانات پایان‌ترم"
     elif category == "midterm":
