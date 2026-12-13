@@ -554,6 +554,25 @@ function classops_term7_syllabus_enrich_events(array $events, string $jalaliDate
             $copy['sourceDate'] = (string) (($session['sourceDate'] ?? '') ?: ($sourceDates[0] ?? ''));
             $copy['sessionSource'] = 'term7-course-syllabus';
             if (isset($session['assessmentPart'])) $copy['assessmentPart'] = (string) $session['assessmentPart'];
+            // Owner notice: only morning theory and Research Methods, actual dates 21–27 Azar.
+            // Apply after clock/date corrections; rotation-relative syllabus rows stay unchanged.
+            if ($jalaliDate >= '1405/09/21' && $jalaliDate <= '1405/09/27'
+                && ($slug === 'research-methods-2-practical'
+                    || (($copy['eventType'] ?? '') === 'theory'
+                        && ($copy['start'] ?? '') !== '' && ($copy['start'] ?? '') < '11:00'))
+                && !in_array($mode, ['virtual', 'offline'], true)) {
+                $mode = 'virtual';
+                $modeLabel = classops_term7_syllabus_mode_label($mode);
+                $copy['sessionMode'] = $mode;
+                $copy['sessionModeLabel'] = $modeLabel;
+            }
+            // Later owner-confirmed exception: the Wednesday research class is in person.
+            if ($jalaliDate === '1405/09/25' && $slug === 'research-methods-2-practical') {
+                $mode = 'in_person';
+                $modeLabel = classops_term7_syllabus_mode_label($mode);
+                $copy['sessionMode'] = $mode;
+                $copy['sessionModeLabel'] = $modeLabel;
+            }
             $suffix = $mode === 'in_person' ? '' : ' · ' . $modeLabel;
             $copy['title'] = $courseTitle . ' — ' . $sessionLabel . ': ' . $sessionTitle . $suffix;
             if (in_array($mode, ['virtual', 'offline'], true)) {

@@ -19,23 +19,28 @@ def exam_schedule_parts(rows: list[dict], heading: str, *, subtitle: str = "",
     for row in rows:
         if not isinstance(row, dict) or not str(row.get("title") or "").strip():
             continue
+        raw_start = str(row.get("startsAt") or "").strip()
+        time_known = bool(raw_start)
         try:
-            instant = datetime.fromisoformat(str(row.get("startsAt") or "").replace("Z", "+00:00"))
-            if instant.tzinfo is None:
-                continue
-            local = instant.astimezone(_TEHRAN)
+            if time_known:
+                instant = datetime.fromisoformat(raw_start.replace("Z", "+00:00"))
+                if instant.tzinfo is None:
+                    continue
+                local = instant.astimezone(_TEHRAN)
+            else:
+                local = datetime.strptime(str(row.get("localDate") or ""), "%Y-%m-%d").replace(tzinfo=_TEHRAN)
         except ValueError:
             continue
         title = to_persian_digits(str(row["title"]).strip())[:180]
         location = to_persian_digits(str(row.get("location") or "اعلام نشده").strip())[:180]
         jy, jm, jd = gregorian_to_jalali(local.date())
         date_label = to_persian_digits(f"{PERSIAN_WEEKDAYS[local.weekday()]} {jy}/{jm:02d}/{jd:02d}")
-        time = to_persian_digits(local.strftime("%H:%M"))
+        time = to_persian_digits(local.strftime("%H:%M")) if time_known else "اعلام نشده"
         type_label = str(row.get("typeLabel") or "").strip()
         if show_type and type_label:
             title += " · " + type_label
-        entries.append((local, title, date_label, time, location))
-    entries.sort(key=lambda entry: entry[0])
+        entries.append((local, title, date_label, time, location, time_known))
+    entries.sort(key=lambda entry: (entry[0].date(), not entry[5], entry[0]))
     fallback = [f"<b>{html.escape(heading)}</b>"]
     rich = [f"<h2>{html.escape(heading)}</h2>"]
     if subtitle:
@@ -53,8 +58,9 @@ def exam_schedule_parts(rows: list[dict], heading: str, *, subtitle: str = "",
     rich.append("<table bordered striped compact><tr><th>تاریخ</th><th>درس</th><th>ساعت</th>"
                 + ("" if common_location else "<th>محل</th>")
                 + ("<th>وضعیت</th>" if show_status else "") + "</tr>")
-    for local, title, date_label, time, location in entries:
-        status = "گذشته" if local < clock else "پیش رو"
+    for local, title, date_label, time, location, time_known in entries:
+        past = local < clock if time_known else local.date() < clock.date()
+        status = "گذشته" if past else "پیش رو"
         title, date_label, time, location = map(html.escape, (title, date_label, time, location))
         fallback.extend(("", f"📝 <b>{title}</b>", f"{date_label} · <code>{time}</code>"))
         if show_status:

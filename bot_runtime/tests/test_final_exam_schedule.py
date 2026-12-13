@@ -85,3 +85,10 @@ class FinalExamScheduleTests(TestCase):
         api.send.assert_called_once()
         self.assertIn("برنامه امتحانات میان‌ترم", api.send.call_args.args[1].rich_html)
         state.mark_notification_delivery.assert_called_once_with("term7-midterm-exam-channel:" + "b" * 24)
+
+    def test_date_only_exam_is_visible_without_midnight(self):
+        row = dict(ROW, localDate="2027-01-05", startsAt="", title="سلامت دهان نظری ۲")
+        screen = final_exam_schedule_screen(dict(PAYLOAD, rows=[row]), category="final")
+        self.assertIn("۱۴۰۵/۱۰/۱۵", screen.text)
+        self.assertIn("اعلام نشده", screen.text.rich_html)
+        self.assertNotIn("۰۰:۰۰", screen.text)

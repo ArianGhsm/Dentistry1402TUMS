@@ -240,6 +240,7 @@ function classops_bot_ui_final_exam_day(array $user, DateTimeImmutable $date): a
             'title' => $exam['title'] . ' · ' . $exam['typeLabel'], 'description' => $exam['typeLabel'],
             'localDate' => $exam['localDate'], 'startsAt' => $exam['startsAt'],
             'sortAt' => $exam['startsAt'], 'location' => $exam['location'],
+            'timeLabel' => $exam['start'] === '' ? 'اعلام نشده' : '',
             'endsAt' => '', 'dueAt' => '', 'overdue' => false,
         ];
     }

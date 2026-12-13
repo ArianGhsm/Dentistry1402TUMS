@@ -889,8 +889,8 @@ FIXTURE
         'December sixth Diagnostic syllabus quiz uses the same generic notification machinery');
 
     $examViewer = ['studentNumber' => '40211272991', 'cohortKey' => DENT_TERM7_COHORT, 'role' => 'student'];
-    $examDay = classops_bot_ui_final_exam_day($examViewer, new DateTimeImmutable('2026-12-09', $tz));
-    term7_assert(count($examDay['upcomingFinalExams']) === 2 && count($examDay['items']) === 1
+    $examDay = classops_bot_ui_final_exam_day($examViewer, new DateTimeImmutable('2026-12-15', $tz));
+    term7_assert(count($examDay['upcomingFinalExams']) === 1 && count($examDay['items']) === 1
         && $examDay['items'][0]['type'] === 'exam' && $examDay['items'][0]['endsAt'] === ''
         && $examDay['items'][0]['location'] === 'آمفی‌تئاتر ۴۰۰ نفره',
         'ClassOps shows exam day even without practical assignment and does not invent end time');
@@ -900,8 +900,8 @@ FIXTURE
     $midterms = dent_term7_midterm_exams();
     term7_assert(array_column($midterms, 'jalaliDate') === ['1405/08/20', '1405/09/01', '1405/09/08']
         && array_column($midterms, 'start') === ['07:00','07:00','11:20'], 'Three midterms preserve PDF dates and owner-corrected Orthodontics clock');
-    term7_assert(count(dent_term7_all_official_exams()) === 11 && dent_term7_final_exam_payload()['revision'] === '655f544d849ad16dfb88d4f5',
-        'Eleven official exams; original final channel revision unchanged');
+    term7_assert(count(dent_term7_all_official_exams()) === 11 && dent_term7_final_exam_payload()['revision'] === '9196255a628de342baa695e2',
+        'Eleven official exams; updated final channel revision');
     $current = new DateTimeImmutable('2026-11-25 22:25:00', $tz);
     term7_assert(dent_term7_final_exam_due($current) === [], 'No stale midterm reminders');
     term7_assert(array_column(dent_term7_upcoming_final_exams($current), 'id') === ['midterm-ortho-theory-1'],
@@ -922,14 +922,14 @@ FIXTURE
         'Only remaining midterm gets two independent reminders per student, no duplicates');
     $finals = dent_term7_final_exams();
     term7_assert(count($finals) === 8 && array_column($finals, 'jalaliDate') === [
-        '1405/09/18', '1405/09/24', '1405/10/07', '1405/10/12',
+        '1405/09/24', '1405/10/07', '1405/10/12', '1405/10/15',
         '1405/10/21', '1405/10/30', '1405/11/05', '1405/11/10',
     ], 'Official final timetable preserves all eight Solar Hijri dates');
-    term7_assert(array_column($finals, 'start') === ['14:30','14:30','07:15','07:15','13:00','10:00','08:30','12:00']
+    term7_assert(array_column($finals, 'start') === ['14:30','07:15','14:30','07:15','13:00','10:00','08:30','12:00']
         && array_unique(array_column($finals, 'location')) === ['آمفی‌تئاتر ۴۰۰ نفره'], 'Exact exam starts and common location');
     term7_assert(count(dent_term7_upcoming_final_exams(new DateTimeImmutable('2026-11-28', $tz))) === 1, 'Only remaining midterm is within ten-day horizon');
-    term7_assert(count(dent_term7_upcoming_final_exams(new DateTimeImmutable('2026-11-29', $tz))) === 2, 'Tenth calendar day and same-day midterm are included');
-    term7_assert(count(dent_term7_upcoming_final_exams(new DateTimeImmutable('2026-12-09', $tz))) === 2, 'Exam day and next exam included');
+    term7_assert(count(dent_term7_upcoming_final_exams(new DateTimeImmutable('2026-11-29', $tz))) === 1, 'Same-day midterm is included; postponed Endo is beyond horizon');
+    term7_assert(count(dent_term7_upcoming_final_exams(new DateTimeImmutable('2026-12-09', $tz))) === 1, 'Postponed Endo is the sole exam in the horizon');
     foreach ($finals as $exam) {
         foreach ([168, 24, 12] as $hours) {
             $instant = (new DateTimeImmutable($exam['startsAt']))->modify('-' . $hours . ' hours');
@@ -938,18 +938,18 @@ FIXTURE
             term7_assert(count($matching) === 1, 'Exact due instant: ' . $exam['id'] . ' - ' . $hours . 'h');
         }
     }
-    $clock = new DateTimeImmutable('2026-12-02 14:30:00', $tz);
+    $clock = new DateTimeImmutable('2026-12-08 14:30:00', $tz);
     term7_assert(dent_term7_final_exam_due($clock->modify('-1 second')) === [], 'No early exam reminder');
-    $phaseDates = ['2026-12-02 14:30:00', '2026-12-08 14:30:00', '2026-12-09 02:30:00'];
+    $phaseDates = ['2026-12-08 14:30:00', '2026-12-14 14:30:00', '2026-12-15 02:30:00'];
     foreach ($phaseDates as $when) {
         $tick = new DateTimeImmutable($when, $tz);
-        term7_assert(count(dent_term7_final_exam_due($tick)) === ($when === '2026-12-08 14:30:00' ? 2 : 1), 'Due exam reminder ' . $when);
+        term7_assert(count(dent_term7_final_exam_due($tick)) === 1, 'Due exam reminder ' . $when);
         dent_term7_scheduler_tick($tick);
         dent_term7_scheduler_tick($tick->modify('+10 minutes'));
     }
     $finalNotices = array_values(array_filter(notifications_read_store()['notifications'],
         static fn($r): bool => is_array($r) && ($r['source'] ?? '') === 'academic-term7-final-exam'));
-    term7_assert(count($finalNotices) === 8, 'Three Endo reminders plus concurrent Oral Health week-before reminder, each for both students; no duplicates');
+    term7_assert(count($finalNotices) === 6, 'Three rescheduled Endo reminders, each for both students; no duplicates');
     term7_assert(count(array_filter($finalNotices, static fn($r): bool =>
         ($r['meta']['academicFinalExamRows'][0]['title'] ?? '') === 'اندو نظری ۱'
         && ($r['meta']['academicFinalExamRows'][0]['location'] ?? '') === 'آمفی‌تئاتر ۴۰۰ نفره'

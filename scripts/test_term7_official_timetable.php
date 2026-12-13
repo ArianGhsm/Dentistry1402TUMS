@@ -161,7 +161,7 @@ foreach ([
             && ($rows[0]['instructor'] ?? '') === $instructor
             && ($rows[0]['start'] ?? '') === '07:00'
             && ($rows[0]['end'] ?? '') === '08:00'
-            && ($rows[0]['sessionMode'] ?? '') === 'in_person', "Partial instructor, time and mode on {$date}");
+            && ($rows[0]['sessionMode'] ?? '') === ($date === '1405/09/23' ? 'virtual' : 'in_person'), "Partial instructor, time and mode on {$date}");
     }
 }
 $syllabus = classops_term7_syllabus_catalog()['partial-basics-theory']['sessions'];
@@ -288,6 +288,21 @@ foreach ([
     $assert(array_filter(dent_term7_ordered_schedule_rows($resolved), static fn(array $e): bool =>
         ($e['kind'] ?? '') === 'theory' && str_contains((string) ($e['title'] ?? ''), $title)) === [],
         "Completed theory is absent from structured rows: {$slug}");
+}
+
+// Calendar-specific notice must override both source session modes without leaking.
+foreach ([6, 7, 8, 9, 10] as $group) {
+    $assignment = ['group10' => $group, 'group8' => 11];
+    foreach ([['1405/09/21', 6, 'virtual'], ['1405/09/25', 3, 'in_person']] as [$date, $day, $mode]) {
+        $events = dent_term7_enriched_event_groups(dent_term7_resolve_jalali($date, $day, $assignment))['practicalAfternoon'];
+        $research = array_values(array_filter($events, static fn(array $e): bool => $e['slug'] === 'research-methods-2-practical'));
+        $assert(count($research) === ($day === 3 ? 2 : 1), "Research occurrence count {$date} group {$group}");
+        foreach ($research as $e) {
+            $assert($e['sessionMode'] === $mode && $e['start'] === '12:00' && $e['end'] === '14:00'
+                && ($mode === 'virtual' ? $e['location'] === '' : $e['location'] !== ''),
+                "Research mode and clock {$date} group {$group}");
+        }
+    }
 }
 
 echo "Official Term 7 timetable tests: {$checks}; failures: {$failures}\n";

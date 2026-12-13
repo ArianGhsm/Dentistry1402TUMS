@@ -459,7 +459,8 @@ $researchRotationB = classops_term7_syllabus_enrich_events([
 syllabus_assert(
     array_column($researchRotationB, 'sessionNumber') === [10, 11]
         && ($researchRotationB[0]['instructor'] ?? '') !== ''
-        && ($researchRotationB[1]['sessionMode'] ?? '') === 'virtual',
+        && ($researchRotationB[0]['sessionMode'] ?? '') === 'in_person'
+        && ($researchRotationB[1]['sessionMode'] ?? '') === 'in_person',
     'Research Methodology repeats the same source-relative session sequence in Rotation B'
 );
 

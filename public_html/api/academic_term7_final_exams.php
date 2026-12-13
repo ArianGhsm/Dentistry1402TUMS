@@ -8,10 +8,10 @@ declare(strict_types=1);
 function dent_term7_final_exams(): array
 {
     $schedule = [
-        ['endo-theory-1', '2026-12-09', '14:30', 'اندو نظری ۱'],
-        ['oral-health-theory-2', '2026-12-15', '14:30', 'سلامت دهان نظری ۲'],
+        ['endo-theory-1', '2026-12-15', '14:30', 'اندو نظری ۱'],
+        ['oral-health-theory-2', '2027-01-05', '07:15', 'سلامت دهان نظری ۲'],
         ['ent', '2026-12-28', '07:15', 'گوش و حلق و بینی'],
-        ['perio-theory-1', '2027-01-02', '07:15', 'پریو نظری ۱'],
+        ['perio-theory-1', '2027-01-02', '14:30', 'پریو نظری ۱'],
         ['ortho-theory-1', '2027-01-11', '13:00', 'ارتو نظری ۱'],
         ['research-methods-2', '2027-01-20', '10:00', 'روش تحقیق ۲'],
         ['diagnostic-3', '2027-01-25', '08:30', 'تشخیصی ۳'],
@@ -35,24 +35,25 @@ function dent_term7_exam_rows(array $schedule, string $typeLabel): array
     $timezone = new DateTimeZone(DENT_TERM7_TIMEZONE);
     $rows = [];
     foreach ($schedule as [$id, $date, $time, $title]) {
-        $start = new DateTimeImmutable($date . ' ' . $time, $timezone);
+        // A confirmed date may precede confirmation of the actual exam time.
+        $start = new DateTimeImmutable($date . ' ' . ($time !== '' ? $time : '00:00'), $timezone);
         $rows[] = [
             'id' => $id, 'title' => $title,
-            'localDate' => $date, 'startsAt' => $start->format(DATE_ATOM),
+            'localDate' => $date, 'startsAt' => $time !== '' ? $start->format(DATE_ATOM) : '',
             'jalaliDate' => dent_term7_jalali_key($start),
             'weekdayLabel' => dent_term7_weekday_label((int) $start->format('N')),
             'start' => $time, 'location' => 'آمفی‌تئاتر ۴۰۰ نفره',
             'typeLabel' => $typeLabel,
         ];
     }
-    usort($rows, static fn(array $a, array $b): int => strcmp($a['startsAt'], $b['startsAt']));
+    usort($rows, static fn(array $a, array $b): int => strcmp($a['localDate'], $b['localDate']) ?: strcmp($a['start'] ?: '99:99', $b['start'] ?: '99:99'));
     return $rows;
 }
 
 function dent_term7_all_official_exams(): array
 {
     $rows = array_merge(dent_term7_final_exams(), dent_term7_midterm_exams());
-    usort($rows, static fn(array $a, array $b): int => strcmp($a['startsAt'], $b['startsAt']));
+    usort($rows, static fn(array $a, array $b): int => strcmp($a['localDate'], $b['localDate']) ?: strcmp($a['start'] ?: '99:99', $b['start'] ?: '99:99'));
     return $rows;
 }
 
@@ -84,6 +85,7 @@ function dent_term7_final_exam_due(DateTimeImmutable $now): array
 {
     $due = [];
     foreach (dent_term7_all_official_exams() as $row) {
+        if ($row['startsAt'] === '') continue; // No timed reminder until confirmed.
         $start = new DateTimeImmutable($row['startsAt']);
         $remaining = $start->getTimestamp() - $now->getTimestamp();
         foreach ([168 => 'یک هفته قبل', 24 => '۲۴ ساعت قبل', 12 => '۱۲ ساعت قبل'] as $hours => $label) {
@@ -104,7 +106,7 @@ function dent_term7_final_exam_body(array $rows): string
     foreach ($rows as $row) {
         $lines[] = $row['title'] . ' (' . $row['typeLabel'] . ') | ' . $row['weekdayLabel'] . ' '
             . dent_to_fa_digits($row['jalaliDate']) . ' | ساعت '
-            . dent_to_fa_digits($row['start']) . ' | ' . $row['location'];
+            . ($row['start'] !== '' ? dent_to_fa_digits($row['start']) : 'اعلام نشده') . ' | ' . $row['location'];
     }
     return implode("\n", $lines);
 }
