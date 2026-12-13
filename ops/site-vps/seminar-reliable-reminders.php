@@ -66,15 +66,26 @@ function sem_reliable_index(array $deliveries): array {
     }
     return $index;
 }
-function sem_reliable_success(array $routes): bool {
-    foreach ($routes as $items) foreach ($items as $item) if (($item['status']??'')==='delivered') return true;
-    return false;
+/** A success on one platform must never hide an unresolved second platform. */
+function sem_reliable_missing_platforms(array $routes, array $links): array {
+    $expected = [];
+    $delivered = [];
+    foreach ($links as $identity => $link) {
+        $platform = (string) $link['platform'];
+        $expected[$platform] = true;
+        foreach ($routes[$identity] ?? [] as $item) {
+            if (($item['status'] ?? '') === 'delivered' && ($item['platform'] ?? '') === $platform) {
+                $delivered[$platform] = true;
+            }
+        }
+    }
+    return array_keys(array_diff_key($expected, $delivered));
 }
 function sem_reliable_retryable(array $delivery, array $plan, int $now): bool {
     if (($delivery['status']??'')!=='failed') return false;
     if (!in_array((string)($delivery['reasonCode']??''),['MAX_ATTEMPTS','BOT_SEND_FAILED','SITE_UNAVAILABLE',''],true)) return false;
     $last = strtotime((string)($delivery['lastAttemptAt']??'')) ?: 0;
-    $interval = in_array($plan['phase'],['day','today'],true)?600:3600;
+    $interval = 600;
     return $now < $plan['deadline']->getTimestamp() && $now-$last >= $interval;
 }
 function sem_reliable_payload(array $record): array {
@@ -106,8 +117,10 @@ function sem_reliable_reconcile(array &$store,array $plans,array $links,array $r
         $routes=$links[$plan['studentNumber']]??[];
         if($routes===[]){$stats['unlinked']++;continue;}
         $seen=$index[$key]??[];
-        if(sem_reliable_success($seen)){$stats['alreadyDelivered']++;continue;}
+        $missingPlatforms=sem_reliable_missing_platforms($seen,$routes);
+        if($missingPlatforms===[]){$stats['alreadyDelivered']++;continue;}
         foreach($routes as $identity=>$link){
+            if(!in_array((string)$link['platform'],$missingPlatforms,true))continue;
             $items=$seen[$identity]??[];
             if($items!==[]){
                 foreach($items as $deliveryKey=>$delivery){
@@ -165,16 +178,21 @@ function sem_reliable_run(DateTimeImmutable $now,bool $dry):array {
     $index=dent_bot_persistence_read(dent_bot_notification_delivery_store_path(),dent_bot_notification_delivery_store_default(),
         'dent_bot_notification_delivery_store_normalize',static fn(array $s):array=>sem_reliable_index($s['deliveries']),'seminar-delivery-audit');
     $ownerAlerts=[];
-    $slot=$now->format('H:i')>='21:30'?'evening':($now->format('H:i')>='08:15'&&$now->format('H:i')<'16:00'?'morning':'');
+    $slot=$now->format('H:i')>='21:30'?'evening':($now->format('H:i')>='07:20'&&$now->format('H:i')<'16:00'?'morning':'');
     if($slot!==''){
         foreach($all as $key=>$plan){
-            $isRelevant=$slot==='morning' ? ($plan['phase']==='today'&&$plan['deadline']->format('Y-m-d')===$now->format('Y-m-d')&&$now>=$plan['deadline'])
+            $isRelevant=$slot==='morning' ? ($plan['phase']==='today'&&$plan['deadline']->format('Y-m-d')===$now->format('Y-m-d')&&$now>=$plan['at']->modify('+20 minutes'))
                 : (isset($plans[$key])&&$plan['at']->format('Y-m-d')===$now->format('Y-m-d'));
-            if($isRelevant&&!sem_reliable_success($index[$key]??[]))$ownerAlerts[]=$names[$plan['studentNumber']].' | '.dent_to_fa_digits($plan['date']).' | '.($plan['candidate']['title']);
+            $studentLinks=$links[$plan['studentNumber']]??[];
+            $missing=sem_reliable_missing_platforms($index[$key]??[],$studentLinks);
+            if($isRelevant&&($studentLinks===[]||$missing!==[])){
+                $labels=array_map(static fn(string $platform):string=>['telegram'=>'تلگرام','bale'=>'بله'][$platform]??'مسیر پیام‌رسان',$missing);
+                $ownerAlerts[]=$names[$plan['studentNumber']].' | '.dent_to_fa_digits($plan['date']).' | '.($plan['candidate']['title']).' | '.($studentLinks===[]?'حساب متصل ندارد':implode('، ',$labels));
+            }
         }
     }
     $alertKey='oral-seminar-owner:'.$now->format('Y-m-d').':'.$slot;
-    if($ownerAlerts!==[]&&!sem_reliable_success($index[$alertKey]??[])){
+    if($ownerAlerts!==[]){
         $owners=array_values(array_filter(dent_load_user_store()['users']??[],static fn($u)=>is_array($u)&&dent_normalize_role((string)($u['role']??''),(string)($u['studentNumber']??''))==='owner'));
         if(count($owners)!==1)throw new RuntimeException('Owner identity ambiguous');
         $owner=$owners[0];$plans[$alertKey]=['key'=>$alertKey,'studentNumber'=>(string)$owner['studentNumber'],'phase'=>'owner','deadline'=>$now->modify('+1 day'),
@@ -182,9 +200,10 @@ function sem_reliable_run(DateTimeImmutable $now,bool $dry):array {
     }
     $records=[];$wouldCreate=0;
     foreach($plans as $key=>$plan){
-        if(sem_reliable_success($index[$key]??[]))continue;
+        $studentLinks=$links[$plan['studentNumber']]??[];
+        $missingPlatforms=sem_reliable_missing_platforms($index[$key]??[],$studentLinks);
         $missing=false;
-        foreach($links[$plan['studentNumber']]??[] as $identity=>$link)if(empty($index[$key][$identity])){$missing=true;break;}
+        foreach($studentLinks as $identity=>$link)if(in_array((string)$link['platform'],$missingPlatforms,true)&&empty($index[$key][$identity])){$missing=true;break;}
         if(!$missing)continue;
         $wouldCreate++;
         if($dry)continue;
