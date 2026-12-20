@@ -159,5 +159,5 @@ print('Canonical VPS website deploy contracts: ok')
 # service and health check follows /var/lib/dent1402bot/active-host, while the
 # site-side health of the bot integration is always checked.
 assert DEPLOY.count("cat /var/lib/dent1402bot/active-host 2>/dev/null || echo iran") == 5
-assert DEPLOY.count("/srv/dent1402bot/ops/dentbot status | grep '^US bot: active ' >/dev/null") == 3
+assert DEPLOY.count("/srv/dent1402bot/ops/dentbot status </dev/null | grep '^US bot: active ' >/dev/null") == 3
 assert DEPLOY.count("-m dent_bot.site_health") == 2

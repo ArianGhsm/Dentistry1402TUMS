@@ -217,7 +217,9 @@ systemctl is-active --quiet php8.3-fpm
 # /var/lib/dent1402bot/active-host says where. The Bale bot was stopped at that
 # cutover. Check the bot where it actually runs.
 if [[ "$(cat /var/lib/dent1402bot/active-host 2>/dev/null || echo iran)" == us ]]; then
-  /srv/dent1402bot/ops/dentbot status | grep '^US bot: active ' >/dev/null
+  # The script reaches bash on stdin; dentbot status runs ssh, which would
+  # otherwise read (and swallow) the rest of this script.
+  /srv/dent1402bot/ops/dentbot status </dev/null | grep '^US bot: active ' >/dev/null
 else
   systemctl is-active --quiet integrated-dent-bot.service
   systemctl is-active --quiet integrated-dent-bale-bot.service
@@ -250,7 +252,9 @@ systemctl is-active --quiet php8.3-fpm
 # /var/lib/dent1402bot/active-host says where. The Bale bot was stopped at that
 # cutover. Check the bot where it actually runs.
 if [[ "$(cat /var/lib/dent1402bot/active-host 2>/dev/null || echo iran)" == us ]]; then
-  /srv/dent1402bot/ops/dentbot status | grep '^US bot: active ' >/dev/null
+  # The script reaches bash on stdin; dentbot status runs ssh, which would
+  # otherwise read (and swallow) the rest of this script.
+  /srv/dent1402bot/ops/dentbot status </dev/null | grep '^US bot: active ' >/dev/null
 else
   systemctl is-active --quiet integrated-dent-bot.service
   systemctl is-active --quiet integrated-dent-bale-bot.service
@@ -542,7 +546,9 @@ PY
 # /var/lib/dent1402bot/active-host says where. The Bale bot was stopped at that
 # cutover. Check the bot where it actually runs.
 if [[ "$(cat /var/lib/dent1402bot/active-host 2>/dev/null || echo iran)" == us ]]; then
-  /srv/dent1402bot/ops/dentbot status | grep '^US bot: active ' >/dev/null
+  # The script reaches bash on stdin; dentbot status runs ssh, which would
+  # otherwise read (and swallow) the rest of this script.
+  /srv/dent1402bot/ops/dentbot status </dev/null | grep '^US bot: active ' >/dev/null
 else
   systemctl is-active --quiet integrated-dent-bot.service
   systemctl is-active --quiet integrated-dent-bale-bot.service
