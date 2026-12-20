@@ -672,6 +672,60 @@ function classops_term7_syllabus_booklet_tag_aliases(string $courseKey, string $
 }
 
 /**
+ * Term 7 courses that have published booklet material but no transcribed
+ * syllabus PDF. They appear only in the booklet projection (the bot's course
+ * list); they carry no dates or event slugs, so the daily schedule, ClassOps
+ * and quizzes are unaffected. Session titles follow the course outline post
+ * in the booklets channel. A course added to the syllabus registry later
+ * replaces its entry here automatically.
+ */
+function classops_term7_booklet_only_courses(): array
+{
+    $oralDiseasePractical1 = [
+        1 => 'واریاسیون‌های طبیعی مخاط دهان',
+        2 => 'معاینه زبان',
+        3 => 'آناتومی غدد بزاقی',
+        4 => 'معاینه غدد بزاقی',
+        5 => 'معاینه گره‌های لنفاوی سر و گردن',
+        6 => 'معاینه غده تیروئید',
+        7 => 'مفصل گیجگاهی فکی، عضلات و لیگامان‌ها',
+        8 => 'بررسی اعصاب سر و صورت',
+        9 => 'پرفشاری خون',
+        10 => 'بیماری ایسکمیک قلبی',
+        11 => 'اندوکاردیت عفونی',
+        12 => 'دیابت',
+        13 => 'اختلالات غده آدرنال',
+        14 => 'ملاحظات دندان‌پزشکی در بارداری',
+        15 => 'هپاتیت و بیماری‌های کبدی',
+        16 => 'ملاحظات دندان‌پزشکی در HIV/AIDS',
+        17 => 'بیماری‌های کلیوی و نارسایی کلیه',
+    ];
+    $sessions = [];
+    foreach ($oralDiseasePractical1 as $number => $title) {
+        $sessions[] = [
+            'sessionNumber' => $number,
+            'title' => $title,
+            'instructor' => '',
+            'resident' => '',
+            'sessionMode' => 'in_person',
+            'sessionModeLabel' => classops_term7_syllabus_mode_label('in_person'),
+            'sourcePage' => 0,
+        ];
+    }
+    $tag = 'بیماری_های_دهان_عملی۱';
+    return [[
+        'courseKey' => 'oral-disease-practical-1',
+        'courseTitle' => 'بیماری‌های دهان عملی ۱',
+        'sourceCourseTitle' => 'بیماری‌های دهان عملی ۱',
+        'bookletTag' => $tag,
+        'bookletTagAliases' => array_values(array_unique([$tag, 'بیماریهای_دهان_عملی۱', 'بیماری_عملی۱'])),
+        'term' => 7,
+        'sourceFile' => '',
+        'sessions' => $sessions,
+    ]];
+}
+
+/**
  * Canonical booklet projection of the same Term 7 syllabus registry used by
  * the daily schedule and ClassOps. Numbered sessions are expanded one-by-one
  * so the bot never maintains a second syllabus copy.
@@ -720,6 +774,11 @@ function classops_term7_syllabus_booklet_catalog(): array
             'sourceFile' => trim((string) ($course['sourceFile'] ?? '')),
             'sessions' => array_values($sessions),
         ];
+    }
+    $known = array_column($courses, 'courseKey');
+    foreach (classops_term7_booklet_only_courses() as $course) {
+        if (in_array($course['courseKey'], $known, true)) continue;
+        $courses[] = $course;
     }
     return [
         'contractVersion' => 'term7-booklet-catalog-v1',

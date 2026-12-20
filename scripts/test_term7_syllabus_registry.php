@@ -123,6 +123,14 @@ foreach ($expectedBookletAliases as $courseKey => $alias) {
         "Booklet catalog exposes canonical plus global alias for {$courseKey}"
     );
 }
+$oralDiseaseBooklet = $bookletByKey['oral-disease-practical-1'] ?? [];
+syllabus_assert(
+    array_column($oralDiseaseBooklet['sessions'] ?? [], 'sessionNumber') === range(1, 17)
+        && ($oralDiseaseBooklet['bookletTag'] ?? '') === 'بیماری_های_دهان_عملی۱'
+        && in_array('بیماری_های_دهان_عملی۱', $oralDiseaseBooklet['bookletTagAliases'] ?? [], true)
+        && classops_term7_syllabus_course_for_slug('oral-disease-practical-1') === null,
+    'Booklet-only Oral Diseases practical 1 lists its 17 sessions without touching the schedule registry'
+);
 $researchBooklet = $bookletByKey['research-methods-2'] ?? [];
 $researchNumbers = array_column($researchBooklet['sessions'] ?? [], 'sessionNumber');
 syllabus_assert(
