@@ -213,8 +213,15 @@ php-fpm8.3 -t >/dev/null
 nginx -T 2>&1 | grep -F 'root /srv/dentistry1402/current/public_html;' >/dev/null
 systemctl is-active --quiet nginx
 systemctl is-active --quiet php8.3-fpm
-systemctl is-active --quiet integrated-dent-bot.service
-systemctl is-active --quiet integrated-dent-bale-bot.service
+# Since 2026-12-16 the Telegram bot can run on the US server (dentbot move);
+# /var/lib/dent1402bot/active-host says where. The Bale bot was stopped at that
+# cutover. Check the bot where it actually runs.
+if [[ "$(cat /var/lib/dent1402bot/active-host 2>/dev/null || echo iran)" == us ]]; then
+  /srv/dent1402bot/ops/dentbot status | grep '^US bot: active ' >/dev/null
+else
+  systemctl is-active --quiet integrated-dent-bot.service
+  systemctl is-active --quiet integrated-dent-bale-bot.service
+fi
 python3 - "$root/shared/storage" <<'PY'
 import json, pathlib, sys
 for path in pathlib.Path(sys.argv[1]).rglob('*.json'):
@@ -239,8 +246,15 @@ php-fpm8.3 -t >/dev/null
 nginx -T 2>&1 | grep -F 'root /srv/dentistry1402/current/public_html;' >/dev/null
 systemctl is-active --quiet nginx
 systemctl is-active --quiet php8.3-fpm
-systemctl is-active --quiet integrated-dent-bot.service
-systemctl is-active --quiet integrated-dent-bale-bot.service
+# Since 2026-12-16 the Telegram bot can run on the US server (dentbot move);
+# /var/lib/dent1402bot/active-host says where. The Bale bot was stopped at that
+# cutover. Check the bot where it actually runs.
+if [[ "$(cat /var/lib/dent1402bot/active-host 2>/dev/null || echo iran)" == us ]]; then
+  /srv/dent1402bot/ops/dentbot status | grep '^US bot: active ' >/dev/null
+else
+  systemctl is-active --quiet integrated-dent-bot.service
+  systemctl is-active --quiet integrated-dent-bale-bot.service
+fi
 systemctl is-active --quiet dentistry1402-bale-database-backup.timer
 test -x /usr/local/lib/dentistry1402/send-bale-database-backup
 # In verification-only mode, the previously activated SHA must include both units.
@@ -271,13 +285,15 @@ source /etc/integrated-dent/dent-bot.env
 source /srv/telegram/accounts/dent1402bot/bot-token.env
 set +a
 cd /opt/integrated-dent/telegram/current
-/opt/integrated-dent/telegram-venv/bin/python -m dent_bot.health | grep -q '"ready": true'
 /opt/integrated-dent/telegram-venv/bin/python -m dent_bot.site_health | grep -q '"ready": true'
-set -a
-source /etc/integrated-dent/bale-bot.env
-set +a
-cd /opt/integrated-dent/bale/current
-/usr/bin/python3 -m dent_bot.bale_health | grep -q '"ready": true'
+if [[ "$(cat /var/lib/dent1402bot/active-host 2>/dev/null || echo iran)" != us ]]; then
+  /opt/integrated-dent/telegram-venv/bin/python -m dent_bot.health | grep -q '"ready": true'
+  set -a
+  source /etc/integrated-dent/bale-bot.env
+  set +a
+  cd /opt/integrated-dent/bale/current
+  /usr/bin/python3 -m dent_bot.bale_health | grep -q '"ready": true'
+fi
 '@
     $verification = $verification.Replace('__SHA__', $ReleaseSha)
 
@@ -522,8 +538,15 @@ import json, pathlib, sys
 for path in pathlib.Path(sys.argv[1]).rglob('*.json'):
     json.loads(path.read_text(encoding='utf-8'))
 PY
-systemctl is-active --quiet integrated-dent-bot.service
-systemctl is-active --quiet integrated-dent-bale-bot.service
+# Since 2026-12-16 the Telegram bot can run on the US server (dentbot move);
+# /var/lib/dent1402bot/active-host says where. The Bale bot was stopped at that
+# cutover. Check the bot where it actually runs.
+if [[ "$(cat /var/lib/dent1402bot/active-host 2>/dev/null || echo iran)" == us ]]; then
+  /srv/dent1402bot/ops/dentbot status | grep '^US bot: active ' >/dev/null
+else
+  systemctl is-active --quiet integrated-dent-bot.service
+  systemctl is-active --quiet integrated-dent-bale-bot.service
+fi
 set -a
 source /etc/integrated-dent/dent-bot.env
 # Telegram service loads the token from its separate private EnvironmentFile.
@@ -531,13 +554,15 @@ source /etc/integrated-dent/dent-bot.env
 source /srv/telegram/accounts/dent1402bot/bot-token.env
 set +a
 cd /opt/integrated-dent/telegram/current
-/opt/integrated-dent/telegram-venv/bin/python -m dent_bot.health | grep -q '"ready": true'
 /opt/integrated-dent/telegram-venv/bin/python -m dent_bot.site_health | grep -q '"ready": true'
-set -a
-source /etc/integrated-dent/bale-bot.env
-set +a
-cd /opt/integrated-dent/bale/current
-/usr/bin/python3 -m dent_bot.bale_health | grep -q '"ready": true'
+if [[ "$(cat /var/lib/dent1402bot/active-host 2>/dev/null || echo iran)" != us ]]; then
+  /opt/integrated-dent/telegram-venv/bin/python -m dent_bot.health | grep -q '"ready": true'
+  set -a
+  source /etc/integrated-dent/bale-bot.env
+  set +a
+  cd /opt/integrated-dent/bale/current
+  /usr/bin/python3 -m dent_bot.bale_health | grep -q '"ready": true'
+fi
 
 # Install only the exact, checksum-verified database sender bundle. Its timer
 # runs after the existing runtime snapshot timer and writes only to Dentistry's
