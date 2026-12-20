@@ -2542,6 +2542,16 @@ if ($action === 'callback') {
         $authority = (string) ($order['authority'] ?? '');
     }
 
+    if (payments_callback_authority_conflicts($order, $authority)) {
+        // The callback names another payment's trackId/Authority: never verify it against this order.
+        payments_log_gateway_event('callback-authority-mismatch', [
+            'orderId' => (int) ($order['id'] ?? 0),
+            'gateway' => (string) ($order['gateway'] ?? ''),
+            'callbackAuthority' => $authority,
+        ]);
+        payments_api_redirect_to_result($orderToken);
+    }
+
     $canceledStatuses = ['nok', 'cancel', 'canceled', 'cancelled', 'failed'];
     if (in_array($gatewayStatusLower, $canceledStatuses, true) && $authority === '') {
         payments_with_store_lock(static function (array &$store) use ($orderToken, $gatewayStatus, $authority): void {
@@ -2603,12 +2613,12 @@ if ($action === 'callback') {
             return [];
         }
 
-        if ($authority !== '') {
-            if ((string) ($current['authority'] ?? '') === '') {
-                $current['authority'] = $authority;
-            } elseif ((string) ($current['authority'] ?? '') !== $authority) {
-                $current['status'] = PAYMENTS_ORDER_STATUS_FAILED;
-            }
+        if (payments_callback_authority_conflicts($current, $authority)) {
+            // The order got another trackId meanwhile; this verify result is not for it.
+            return [];
+        }
+        if ($authority !== '' && (string) ($current['authority'] ?? '') === '') {
+            $current['authority'] = $authority;
         }
 
         if ((bool) ($verifyResult['verified'] ?? false)) {
