@@ -677,6 +677,38 @@ function payments_zibal_start_payment(array $item, array $order, array $context 
     ];
 }
 
+/**
+ * True when a successful Zibal verify response belongs to this order: the paid amount must equal
+ * the order amount, and when the order has a public token (sent to Zibal as orderId at start),
+ * the response orderId must equal it. Fails closed when the amount is missing.
+ */
+function payments_zibal_verify_identity_matches(array $order, array $responsePayload): bool
+{
+    $paid = filter_var($responsePayload['amount'] ?? null, FILTER_VALIDATE_INT);
+    $expected = (int) ($order['amount'] ?? 0);
+    if (!is_int($paid) || $expected <= 0 || $paid !== $expected) {
+        return false;
+    }
+    $orderToken = trim((string) ($order['public_token'] ?? ''));
+    if ($orderToken === '') {
+        return true;
+    }
+    $orderIdRaw = $responsePayload['orderId'] ?? ($responsePayload['order_id'] ?? '');
+    $orderId = is_scalar($orderIdRaw) ? trim((string) $orderIdRaw) : '';
+    return $orderId !== '' && hash_equals($orderToken, $orderId);
+}
+
+/**
+ * True when a gateway callback names a different authority/trackId than the one stored on the
+ * order at checkout. Such a callback must never be verified or change the order.
+ */
+function payments_callback_authority_conflicts(array $order, string $callbackAuthority): bool
+{
+    $stored = trim((string) ($order['authority'] ?? ''));
+    $callbackAuthority = trim($callbackAuthority);
+    return $stored !== '' && $callbackAuthority !== '' && !hash_equals($stored, $callbackAuthority);
+}
+
 function payments_zibal_verify_payment(array $order, array $context = []): array
 {
     $config = is_array($context['gatewayConfig'] ?? null) ? $context['gatewayConfig'] : [];
@@ -724,6 +756,22 @@ function payments_zibal_verify_payment(array $order, array $context = []): array
     $resultCode = abs((int) ($responsePayload['result'] ?? 0));
     $refIdRaw = $responsePayload['refNumber'] ?? ($responsePayload['ref_number'] ?? '');
     $refId = dent_clean_text(is_scalar($refIdRaw) ? (string) $refIdRaw : '', 120);
+
+    if (in_array($resultCode, [100, 201], true) && !payments_zibal_verify_identity_matches($order, $responsePayload)) {
+        // A verified trackId only pays for the order it was created for: same amount and orderId.
+        return [
+            'success' => false,
+            'gateway' => PAYMENTS_GATEWAY_ZIBAL,
+            'verified' => false,
+            'status' => PAYMENTS_ORDER_STATUS_FAILED,
+            'refId' => '',
+            'error' => 'مشخصات تراکنش زیبال با این سفارش یکسان نیست.',
+            'raw' => [
+                'request' => $payload,
+                'response' => $httpResponse,
+            ],
+        ];
+    }
 
     if (in_array($resultCode, [100, 201], true)) {
         if ($refId === '') {

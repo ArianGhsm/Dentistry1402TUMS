@@ -107,6 +107,35 @@ unit_assert(
         ],
     'voice payment bridge extracts amount and order identity before wallet credit'
 );
+// A verified Zibal trackId pays only for the order it was created for (amount + orderId).
+$zibalOrderFixture = ['amount' => 450000, 'public_token' => 'po_unit_order_token_A', 'authority' => '987654321'];
+unit_assert(
+    payments_zibal_verify_identity_matches($zibalOrderFixture, ['result' => 100, 'amount' => 450000, 'orderId' => 'po_unit_order_token_A']),
+    'zibal verify: matching amount and orderId is accepted'
+);
+unit_assert(
+    !payments_zibal_verify_identity_matches($zibalOrderFixture, ['result' => 100, 'amount' => 10000, 'orderId' => 'po_unit_order_token_A']),
+    'zibal verify: a cheaper paid amount never verifies a dearer order'
+);
+unit_assert(
+    !payments_zibal_verify_identity_matches($zibalOrderFixture, ['result' => 201, 'amount' => 450000, 'orderId' => 'po_unit_order_token_B']),
+    'zibal verify: another order\'s trackId (already verified) is rejected'
+);
+unit_assert(
+    !payments_zibal_verify_identity_matches($zibalOrderFixture, ['result' => 100, 'orderId' => 'po_unit_order_token_A']),
+    'zibal verify: a response without amount fails closed'
+);
+unit_assert(
+    payments_zibal_verify_identity_matches(['amount' => 200000], ['result' => 100, 'amount' => 200000, 'orderId' => 'VT-x']),
+    'zibal verify: tokenless stateless orders (voice bridge) check the amount and leave orderId to the caller'
+);
+unit_assert(
+    payments_callback_authority_conflicts($zibalOrderFixture, '111111111')
+        && !payments_callback_authority_conflicts($zibalOrderFixture, '987654321')
+        && !payments_callback_authority_conflicts($zibalOrderFixture, '')
+        && !payments_callback_authority_conflicts(['authority' => ''], '111111111'),
+    'payment callback: a trackId/Authority other than the stored one is a conflict'
+);
 unit_assert(
     dent_voice_payment_callback_url('abcdefghijklmnopqrstuvwxyz_12345', 'bale')
         === 'https://dentistry1402tums.ir/api/voice_payment_return.php?token=abcdefghijklmnopqrstuvwxyz_12345&platform=bale',
