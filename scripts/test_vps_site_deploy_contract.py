@@ -155,3 +155,9 @@ if pwsh:
         assert result.returncode == 0, f'PowerShell parse failed for {script_path.name}: {result.stdout}{result.stderr}'
 
 print('Canonical VPS website deploy contracts: ok')
+# The Telegram bot may run on the US server (dentbot move, 2026-12-16): every bot
+# service and health check follows /var/lib/dent1402bot/active-host, while the
+# site-side health of the bot integration is always checked.
+assert DEPLOY.count("cat /var/lib/dent1402bot/active-host 2>/dev/null || echo iran") == 5
+assert DEPLOY.count("/srv/dent1402bot/ops/dentbot status | grep '^US bot: active ' >/dev/null") == 3
+assert DEPLOY.count("-m dent_bot.site_health") == 2

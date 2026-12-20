@@ -40,6 +40,8 @@ The release worktree must satisfy:
 
 ## Canonical website release gate
 
+The gate checks the Telegram bot where `/var/lib/dent1402bot/active-host` says it runs. When it says `us` (the bot was moved to the US server on 2026-12-16 and the Bale bot was stopped at that cutover), the gate requires `dentbot status` to report the US bot active and skips the Iran-only bot service and health checks; the site-side `dent_bot.site_health` check always runs.
+
 Dry-run:
 
 ```powershell
