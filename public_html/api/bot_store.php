@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/grades_store.php';
 require_once __DIR__ . '/bot_payments.php';
+require_once __DIR__ . '/bot_exam_purchases.php';
 require_once __DIR__ . '/bot_persistence.php';
 require_once __DIR__ . '/bot_delivery_store.php';
 require_once __DIR__ . '/bot_notifications.php';
@@ -1738,6 +1739,9 @@ function dent_bot_service_dispatch(array $payload): array
     }
     if ($action === 'paymentUpdateTransactionStatusV2') {
         return dent_bot_payment_update_transaction_status($user, $payload);
+    }
+    if ($action === 'siteExamPurchasesV1') {
+        return dent_bot_exam_purchases($user, $payload);
     }
     if ($action === 'paymentDirectoryV2') {
         return dent_bot_payment_directory($user, $platform, $payload);
