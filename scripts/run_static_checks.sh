@@ -75,6 +75,7 @@ section "Exam content quality"
 "$PYTHON_BIN" scripts/build_endo1_sample_data.py --check || fail "build_endo1_sample_data.py --check"
 "$PHP_BIN" scripts/test_endo1_sample.php || fail "test_endo1_sample.php"
 "$PYTHON_BIN" scripts/build_ent_sample_data.py --check || fail "build_ent_sample_data.py --check"
+"$PYTHON_BIN" scripts/build_ent_medical_practice_data.py --check || fail "build_ent_medical_practice_data.py --check"
 "$PHP_BIN" scripts/test_ent_sample.php || fail "test_ent_sample.php"
 
 section "Exam catalog timeline and navigation consistency"

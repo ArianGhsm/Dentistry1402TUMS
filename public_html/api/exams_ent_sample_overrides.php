@@ -15,8 +15,10 @@ function dent_exams_apply_ent_sample_catalog_overrides(array $bank): array
         return $bank;
     }
     $course = dent_exams_ent_sample_course();
-    if (dent_exams_ent_sample_questions('dentistry-95') === [] || dent_exams_ent_sample_questions('medicine-97') === [] || dent_exams_ent_sample_questions('online-20') === []) {
-        return $bank;
+    foreach ($course['exams'] as $exam) {
+        if (dent_exams_ent_sample_questions($exam['slug']) === []) {
+            return $bank;
+        }
     }
     $courses[$course['slug']] = $course;
     $bank['catalogs']['shared']['courses'] = $courses;
