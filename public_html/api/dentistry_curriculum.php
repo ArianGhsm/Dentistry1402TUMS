@@ -667,7 +667,7 @@ function dent_dentistry_curriculum_terms(): array
                                 'diagnostics-3-midterm-sample',
                             ],
                         ],
-                        ['key' => 'ent', 'title' => 'گوش و حلق و بینی'],
+                        ['key' => 'ent', 'title' => 'گوش و حلق و بینی', 'examCourseSlugs' => ['ent-final-sample']],
                         ['key' => 'ortho-theory-1', 'title' => 'ارتو نظری ۱', 'examCourseSlugs' => ['orthodontics-theory-1-midterm-sample']],
                         ['key' => 'partial-foundations-theory', 'title' => 'مبانی پارسیل نظری', 'examCourseSlugs' => ['partial-foundations-midterm-sample']],
                         ['key' => 'endo-theory-1', 'title' => 'اندو نظری ۱', 'examCourseSlugs' => ['endo-theory-1-final-sample']],

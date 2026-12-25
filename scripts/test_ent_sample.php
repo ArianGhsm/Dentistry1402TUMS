@@ -1,0 +1,64 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__ . '/../public_html/api/exams_store.php';
+require_once __DIR__ . '/../public_html/api/dentistry_curriculum.php';
+require_once __DIR__ . '/../public_html/api/exams_ent_sample_data.php';
+
+function ent_assert(bool $ok, string $message): void
+{
+    if (!$ok) {
+        throw new RuntimeException($message);
+    }
+}
+
+$slug = 'ent-final-sample';
+$sets = [
+    'dentistry-95' => ['count' => 27, 'unscored' => [4, 5]],
+    'medicine-97' => ['count' => 26, 'unscored' => [1, 5, 21]],
+    'online-20' => ['count' => 20, 'unscored' => [14, 20]],
+];
+
+$course = dent_exams_catalog('shared')['courses'][$slug] ?? null;
+ent_assert(is_array($course) && array_column($course['exams'], 'slug') === array_keys($sets), 'catalog');
+$settings = dent_exams_course_default_setting('shared', $slug);
+ent_assert($settings['paymentMode'] === 'paid' && $settings['amount'] === 450000, 'entitlement');
+$unit = dent_dentistry_curriculum_find_unit_by_exam_course_slug($slug);
+ent_assert(($unit['key'] ?? '') === 'ent' && (int) ($unit['termNumber'] ?? 0) === 7, 'unit');
+
+foreach ($sets as $examSlug => $expected) {
+    $payload = dent_exams_ent_sample_runtime_exam_payload('shared', $slug, $examSlug);
+    ent_assert(count($payload['questions'] ?? []) === $expected['count'], $examSlug . ' count');
+    ent_assert($payload['questionCount'] === $expected['count'], $examSlug . ' questionCount');
+    $unscored = [];
+    foreach ($payload['questions'] as $index => $question) {
+        $id = $examSlug . ' #' . ($index + 1);
+        ent_assert($question['number'] === $index + 1 && count(array_unique($question['options'])) === 4, $id . ' options');
+        ent_assert(count(array_filter($question['optionRationales'])) === 4, $id . ' rationales');
+        ent_assert($question['reference'] !== '' && $question['topic'] !== '', $id . ' reference');
+        ent_assert(!str_contains($question['question'], 'خط کشیده شده'), $id . ' reader annotation in stem');
+        $noticeLabels = array_column($question['answerSections'], 'label');
+        ent_assert(in_array('وضعیت نمره‌دهی', $noticeLabels, true) === ($question['correctIndex'] === null), $id . ' notice');
+        if ($question['correctIndex'] === null) {
+            $unscored[] = $index + 1;
+        } else {
+            $letter = ['الف', 'ب', 'ج', 'د'][$question['correctIndex']];
+            $answer = $letter . ') ' . $question['options'][$question['correctIndex']];
+            ent_assert($question['answerMeta'][2]['value'] === $answer, $id . ' key');
+        }
+    }
+    ent_assert($unscored === $expected['unscored'], $examSlug . ' unscored');
+    $html = file_get_contents(__DIR__ . '/../public_html/exams/' . $slug . '/' . $examSlug . '/index.html');
+    ent_assert(
+        str_contains($html, 'data-exams-course="' . $slug . '"')
+        && str_contains($html, 'data-exams-exam="' . $examSlug . '"')
+        && str_contains($html, 'exam-bootstrap.js'),
+        $examSlug . ' route'
+    );
+}
+
+ent_assert(dent_exams_ent_sample_questions('dentistry-95')[0]['correctIndex'] === 1, 'independent key wins over the scan mark');
+ent_assert(dent_exams_ent_sample_runtime_exam_payload('other', $slug, 'online-20') === null, 'cohort');
+ent_assert(dent_exams_ent_sample_runtime_exam_payload('shared', 'other', 'online-20') === null, 'course');
+
+echo "PASS: 3 ENT exams, 73 questions, 7 review-only, one paid entitlement, term 7.\n";
