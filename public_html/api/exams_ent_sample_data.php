@@ -6,25 +6,33 @@ function dent_exams_ent_sample_questions(string $examSlug): array
     static $data = null;
     if ($data === null) {
         dent_exams_require_optional_module('exams_ent_sample_questions.php');
-        $data = dent_exams_ent_sample_source();
+        dent_exams_require_optional_module('exams_ent_medical_practice_questions.php');
+        $data = dent_exams_ent_sample_source() + dent_exams_ent_medical_practice_source();
     }
-    $expected = ['dentistry-95' => 27, 'medicine-97' => 26, 'online-20' => 20];
+    $expected = [
+        'dentistry-95' => ['count' => 27, 'options' => 4, 'rationales' => 4],
+        'medicine-97' => ['count' => 26, 'options' => 4, 'rationales' => 4],
+        'online-20' => ['count' => 20, 'options' => 4, 'rationales' => 4],
+        'medical-main-54' => ['count' => 54, 'options' => 4, 'rationales' => 4],
+        'medical-practice-131' => ['count' => 131, 'options' => 4, 'rationales' => 4],
+        'medical-recall-26' => ['count' => 26, 'options' => 0, 'rationales' => 0],
+    ][$examSlug] ?? null;
     $questions = $data[$examSlug] ?? [];
-    if (!isset($expected[$examSlug]) || count($questions) !== $expected[$examSlug]) {
+    if ($expected === null || count($questions) !== $expected['count']) {
         return [];
     }
     foreach ($questions as $index => $question) {
         if (($question['number'] ?? null) !== $index + 1
             || trim((string) ($question['question'] ?? '')) === ''
-            || count($question['options'] ?? []) !== 4
-            || count($question['optionRationales'] ?? []) !== 4
+            || count($question['options'] ?? []) !== $expected['options']
+            || count($question['optionRationales'] ?? []) !== $expected['rationales']
             || trim((string) ($question['reference'] ?? '')) === ''
             || empty($question['answerSections']) || empty($question['answerMeta'])
         ) {
             return [];
         }
         $key = $question['correctIndex'] ?? null;
-        if ($key !== null && (!is_int($key) || $key < 0 || $key >= 4)) {
+        if ($key !== null && (!is_int($key) || $key < 0 || $key >= $expected['options'])) {
             return [];
         }
     }
@@ -37,23 +45,26 @@ function dent_exams_ent_sample_course(): array
     $path = '/exams/' . $slug . '/';
     $title = 'نمونه‌سؤالات پایان‌ترم گوش و حلق و بینی';
     $addedAt = '2026-12-25T15:20:00+03:30';
+    $practiceAddedAt = '2026-12-25T18:30:00+03:30';
 
     return [
         'slug' => $slug,
         'addedAt' => $addedAt,
         'title' => $title,
         'shortTitle' => 'نمونه‌سؤالات گوش و حلق و بینی',
-        'badge' => '۳ آزمون',
-        'cardDescription' => '۷۳ سؤال چهارگزینه‌ای در سه مجموعه: پایان‌ترم دندانپزشکی دی ۹۵، پایان‌ترم پزشکی شهریور ۹۷ و یک آزمون ۲۰ سؤالی؛ با پاسخ تشریحی و منابع.',
+        'badge' => '۶ مجموعه',
+        'cardDescription' => '۷۳ سؤال از سه امتحان قبلی، ۱۸۵ سؤال تطبیق‌داده‌شدهٔ پزشکی در دو آزمون ۵۴ و ۱۳۱ سؤالی و ۲۶ سؤال بدون گزینه برای مرور؛ با پاسخ تشریحی و منابع.',
         'heroTitle' => $title,
-        'heroDescription' => 'سه مجموعه برای آمادگی پایان‌ترم گوش و حلق و بینی: ۲۷ سؤال دندانپزشکی دی ۹۵، ۲۶ سؤال پزشکی شهریور ۹۷ و یک آزمون ۲۰ سؤالی. پاسخ مستقل، اختلاف با علامت یا کلید فایل، منبع جزوه و مرور هر مبحث جداگانه مشخص شده‌اند. کلید رسمی استاد در دسترس نبود و ۷ سؤال مبهم نمره ندارند.',
+        'heroDescription' => 'شش مجموعه برای آمادگی پایان‌ترم گوش و حلق و بینی: ۲۷ سؤال دندانپزشکی دی ۹۵، ۲۶ سؤال پزشکی شهریور ۹۷، یک آزمون ۲۰ سؤالی، آزمون اصلی ۵۴ سؤالی پزشکی با تطبیق استاد و مبحث، آزمون تمرینی ۱۳۱ سؤالی پزشکی با تطبیق مبحث، و ۲۶ سؤال بدون گزینه برای مرور. منبع جزوه و اختلاف با کلید فایل زیر هر سؤال آمده است. کلید رسمی استاد در دسترس نبود و سؤال‌های مبهم نمره ندارند.',
         'path' => $path,
         'paymentTitle' => 'دسترسی به نمونه‌سؤالات گوش و حلق و بینی',
-        'paymentDescription' => 'با یک بار پرداخت ۴۵ هزار تومان، هر سه مجموعه برای همین حساب فعال می‌شود.',
-        'paymentSuccessMessage' => 'پرداخت تأیید شد و هر سه مجموعه نمونه‌سؤالات گوش و حلق و بینی برای همین حساب فعال شد.',
+        'paymentDescription' => 'با یک بار پرداخت ۴۵ هزار تومان، هر شش مجموعه برای همین حساب فعال می‌شود.',
+        'paymentSuccessMessage' => 'پرداخت تأیید شد و هر شش مجموعه نمونه‌سؤالات گوش و حلق و بینی برای همین حساب فعال شد.',
         'paymentFailureMessage' => 'پرداخت تأیید نشد. وضعیت را دوباره بررسی کنید.',
         'defaultPaymentMode' => 'paid',
         'defaultAmount' => 450000,
+        // Raise to refresh the stored payment collection after changing the payment texts above.
+        'paymentGroupVersion' => 1,
         'exams' => [
             [
                 'slug' => 'dentistry-95',
@@ -120,6 +131,74 @@ function dent_exams_ent_sample_course(): array
                 'comingSoon' => false,
                 'countsTowardStats' => true,
                 'addedAt' => $addedAt,
+            ],
+            [
+                'slug' => 'medical-main-54',
+                'questionCount' => 54,
+                'label' => 'آزمون اصلی پزشکی، تطبیق استاد — ۵۴ سؤال',
+                'title' => 'آزمون اصلی پزشکی، تطبیق استاد — ۵۴ سؤال | گوش و حلق و بینی',
+                'subtitle' => 'سؤالات پزشکی که هم استاد و هم مبحث آن‌ها با کلاس ما یکی یا نزدیک است؛ با پاسخ تشریحی، تحلیل گزینه‌ها و منابع. ۴ سؤال صرفاً برای مرور.',
+                'description' => 'سؤالات پزشکی که هم استاد و هم مبحث آن‌ها با کلاس ما یکی یا نزدیک است؛ با پاسخ تشریحی، تحلیل گزینه‌ها و منابع. ۴ سؤال صرفاً برای مرور.',
+                'eyebrow' => 'گوش و حلق و بینی | نمونه‌سؤالات',
+                'ctaLabel' => 'انتخاب حالت و شروع آزمون',
+                'backLabel' => 'بازگشت به نمونه‌سؤالات گوش و حلق و بینی',
+                'siteTitle' => 'ورودی ۱۴۰۲ دندانپزشکی تهران',
+                'siteSubtitle' => 'آزمون‌ها',
+                'siteBadge' => 'تطبیق استاد',
+                'footerText' => 'ورودی ۱۴۰۲ دندانپزشکی تهران',
+                'path' => $path . 'medical-main-54/',
+                'backHref' => $path,
+                'autoAdvance' => true,
+                'attemptable' => true,
+                'comingSoon' => false,
+                'countsTowardStats' => true,
+                'addedAt' => $practiceAddedAt,
+            ],
+            [
+                'slug' => 'medical-practice-131',
+                'questionCount' => 131,
+                'label' => 'آزمون تمرینی پزشکی — ۱۳۱ سؤال',
+                'title' => 'آزمون تمرینی پزشکی — ۱۳۱ سؤال | گوش و حلق و بینی',
+                'subtitle' => 'سؤالات پزشکی منطبق بر مباحث جلسات کلاس ما؛ با پاسخ تشریحی، تحلیل گزینه‌ها و منابع. ۴ سؤال صرفاً برای مرور.',
+                'description' => 'سؤالات پزشکی منطبق بر مباحث جلسات کلاس ما؛ با پاسخ تشریحی، تحلیل گزینه‌ها و منابع. ۴ سؤال صرفاً برای مرور.',
+                'eyebrow' => 'گوش و حلق و بینی | نمونه‌سؤالات',
+                'ctaLabel' => 'انتخاب حالت و شروع آزمون',
+                'backLabel' => 'بازگشت به نمونه‌سؤالات گوش و حلق و بینی',
+                'siteTitle' => 'ورودی ۱۴۰۲ دندانپزشکی تهران',
+                'siteSubtitle' => 'آزمون‌ها',
+                'siteBadge' => 'آزمون تمرینی',
+                'footerText' => 'ورودی ۱۴۰۲ دندانپزشکی تهران',
+                'path' => $path . 'medical-practice-131/',
+                'backHref' => $path,
+                'autoAdvance' => true,
+                'attemptable' => true,
+                'comingSoon' => false,
+                'countsTowardStats' => true,
+                'addedAt' => $practiceAddedAt,
+            ],
+            [
+                'slug' => 'medical-recall-26',
+                'questionCount' => 26,
+                'label' => 'مرور سؤالات پزشکی بدون گزینه — ۲۶ سؤال',
+                'title' => 'مرور سؤالات پزشکی بدون گزینه — ۲۶ سؤال | گوش و حلق و بینی',
+                'subtitle' => '۲۶ سؤال بازنویسی‌شده از حافظهٔ دانشجوها با پاسخ کوتاه و منبع؛ فقط برای مرور و بدون نمره.',
+                'description' => '۲۶ سؤال بازنویسی‌شده از حافظهٔ دانشجوها با پاسخ کوتاه و منبع؛ فقط برای مرور و بدون نمره.',
+                'eyebrow' => 'گوش و حلق و بینی | نمونه‌سؤالات',
+                'ctaLabel' => 'شروع مرور',
+                'backLabel' => 'بازگشت به نمونه‌سؤالات گوش و حلق و بینی',
+                'siteTitle' => 'ورودی ۱۴۰۲ دندانپزشکی تهران',
+                'siteSubtitle' => 'آزمون‌ها',
+                'siteBadge' => 'مرور',
+                'footerText' => 'ورودی ۱۴۰۲ دندانپزشکی تهران',
+                'path' => $path . 'medical-recall-26/',
+                'backHref' => $path,
+                'autoAdvance' => true,
+                'attemptable' => true,
+                'comingSoon' => false,
+                'countsTowardStats' => true,
+                'addedAt' => $practiceAddedAt,
+                'learningOnly' => true,
+                'answerCardLabel' => 'پاسخ ثبت‌شده',
             ],
         ],
     ];

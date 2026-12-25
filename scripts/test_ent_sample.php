@@ -17,6 +17,9 @@ $sets = [
     'dentistry-95' => ['count' => 27, 'unscored' => [4, 5]],
     'medicine-97' => ['count' => 26, 'unscored' => [1, 5, 21]],
     'online-20' => ['count' => 20, 'unscored' => [14, 20]],
+    'medical-main-54' => ['count' => 54, 'unscored' => [27, 36, 50, 53], 'answerMetaIndex' => 0],
+    'medical-practice-131' => ['count' => 131, 'unscored' => [75, 108, 118, 125], 'answerMetaIndex' => 0],
+    'medical-recall-26' => ['count' => 26, 'unscored' => range(1, 26), 'recall' => true, 'rationales' => 0],
 ];
 
 $course = dent_exams_catalog('shared')['courses'][$slug] ?? null;
@@ -33,10 +36,16 @@ foreach ($sets as $examSlug => $expected) {
     $unscored = [];
     foreach ($payload['questions'] as $index => $question) {
         $id = $examSlug . ' #' . ($index + 1);
-        ent_assert($question['number'] === $index + 1 && count(array_unique($question['options'])) === 4, $id . ' options');
-        ent_assert(count(array_filter($question['optionRationales'])) === 4, $id . ' rationales');
+        $recall = $expected['recall'] ?? false;
+        ent_assert($question['number'] === $index + 1 && count(array_unique($question['options'])) === ($recall ? 0 : 4), $id . ' options');
+        ent_assert(count(array_filter($question['optionRationales'])) === ($expected['rationales'] ?? 4), $id . ' rationales');
         ent_assert($question['reference'] !== '' && $question['topic'] !== '', $id . ' reference');
         ent_assert(!str_contains($question['question'], 'خط کشیده شده'), $id . ' reader annotation in stem');
+        if ($recall) {
+            ent_assert(!empty($question['answerSummary']) && $payload['learningOnly'] === true, $id . ' recall answer');
+            $unscored[] = $index + 1;
+            continue;
+        }
         $noticeLabels = array_column($question['answerSections'], 'label');
         ent_assert(in_array('وضعیت نمره‌دهی', $noticeLabels, true) === ($question['correctIndex'] === null), $id . ' notice');
         if ($question['correctIndex'] === null) {
@@ -44,7 +53,7 @@ foreach ($sets as $examSlug => $expected) {
         } else {
             $letter = ['الف', 'ب', 'ج', 'د'][$question['correctIndex']];
             $answer = $letter . ') ' . $question['options'][$question['correctIndex']];
-            ent_assert($question['answerMeta'][2]['value'] === $answer, $id . ' key');
+            ent_assert($question['answerMeta'][$expected['answerMetaIndex'] ?? 2]['value'] === $answer, $id . ' key');
         }
     }
     ent_assert($unscored === $expected['unscored'], $examSlug . ' unscored');
@@ -61,4 +70,4 @@ ent_assert(dent_exams_ent_sample_questions('dentistry-95')[0]['correctIndex'] ==
 ent_assert(dent_exams_ent_sample_runtime_exam_payload('other', $slug, 'online-20') === null, 'cohort');
 ent_assert(dent_exams_ent_sample_runtime_exam_payload('shared', 'other', 'online-20') === null, 'course');
 
-echo "PASS: 3 ENT exams, 73 questions, 7 review-only, one paid entitlement, term 7.\n";
+echo "PASS: 6 ENT sets, 284 questions, one paid entitlement, term 7.\n";
