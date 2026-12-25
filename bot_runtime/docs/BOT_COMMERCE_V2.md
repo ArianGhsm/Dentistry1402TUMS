@@ -136,6 +136,17 @@ link fallback, copyable sanitized text and an explicitly confirmed same-platform
 send for finite audiences. The latter is capped, deduplicated for 24 hours and
 audited; no callback alone can trigger an unconfirmed bulk send.
 
+### Website exam purchases
+
+Exam access is paid on the website, so it has no bot delivery record. The signed
+owner-only action `siteExamPurchasesV1` (contract `site-exam-purchases-v1`,
+`public_html/api/bot_exam_purchases.php`) returns the latest successful orders
+opened from `/exams/pay/` with today/lifetime totals, and never the payer phone.
+`knownRevision` makes an idle poll answer `unchanged` without decoding the store.
+Each bot keeps exactly one list message in the owner's private chat: a new
+purchase sends the updated list and then deletes the previous message. The
+action is read-only; it does not touch orders, entitlements or bot deliveries.
+
 ## Migration and recovery
 
 The SQLite migration retains every legacy offer, maps inactive to paused and
