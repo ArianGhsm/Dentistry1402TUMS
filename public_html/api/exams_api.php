@@ -2526,7 +2526,7 @@ function dent_exams_api_course_summary_payload(
                 'path' => $examPath,
                 'href' => $access['hasAccess'] ? $examPath : $paymentPath,
                 'isLocked' => !$access['hasAccess'] && (bool) ($access['isPaidCourse'] ?? false),
-                'modes' => $isAttemptable ? dent_exams_api_mode_definitions() : [],
+                'modes' => $isAttemptable || dent_exams_api_exam_is_section_link($exam) ? dent_exams_api_mode_definitions() : [],
                 'viewerProgress' => $viewerProgress,
             ];
         }
@@ -2872,6 +2872,7 @@ if ($action === 'catalog') {
             'homeActiveCourses' => $homeActiveCourses,
             'courses' => $courses,
         ],
+        'viewerKey' => dent_exams_api_client_key(dent_exams_api_viewer_key($user)),
         'viewer' => $user ? dent_public_user($user) : null,
     ]);
 }

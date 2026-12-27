@@ -537,7 +537,7 @@ function dent_exams_normalize_assessment_report(array $value): array
     $scoreTotal = $correct + $wrong + $unanswered;
     $topicBreakdown = dent_exams_normalize_topic_breakdown($value['topicBreakdown'] ?? ($value['topic_breakdown'] ?? []));
     // Questions without an official key are answered but not graded, so the answer sheet can be longer than the score.
-    $totalQuestions = max($reportedTotal, $scoreTotal) ?: count($answers);
+    $totalQuestions = $reportedTotal > 0 ? max($reportedTotal, $scoreTotal) : max($scoreTotal, count($answers));
     $gradedTotal = count($topicBreakdown) < 80 ? array_sum(array_column($topicBreakdown, 'total')) : 0;
     if ($gradedTotal > 0 && $gradedTotal < $totalQuestions && $gradedTotal >= $correct + $wrong) {
         $totalQuestions = $gradedTotal;

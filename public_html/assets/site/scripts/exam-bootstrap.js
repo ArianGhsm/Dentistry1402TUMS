@@ -169,6 +169,10 @@
 
         var script = document.createElement("script");
         script.src = "/assets/site/scripts/exam-quiz.js" + assetVersionQuery;
+        script.onerror = function () {
+            script.remove();
+            renderFailure("صفحه آزمون کامل بارگذاری نشد. اتصال اینترنت خود را بررسی کنید و دوباره تلاش کنید.");
+        };
         document.body.appendChild(script);
     }
 
