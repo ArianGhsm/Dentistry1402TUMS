@@ -116,8 +116,9 @@ function dent_exams_with_store_lock(callable $callback)
         }
 
         $store = dent_exams_load_store_unlocked();
+        $original = $store;
         $result = $callback($store);
-        $normalized = dent_exams_save_store_unlocked($store);
+        $normalized = dent_exams_save_store_unlocked($store, $original);
 
         $cache =& dent_exams_store_cache_slot();
         $cache = $normalized;
@@ -139,18 +140,32 @@ function dent_exams_load_store_unlocked(): array
         );
     }
 
+    // Everything saved with the current schema was normalized on its way in.
+    if ((int) ($raw['schemaVersion'] ?? 0) === DENT_EXAMS_SCHEMA_VERSION) {
+        return $raw;
+    }
+
     return dent_exams_normalize_store($raw);
 }
 
-function dent_exams_save_store_unlocked(array $store): array
+/** @param array|null $original the store as loaded under this lock (already normalized); only entries that differ are normalized again */
+function dent_exams_save_store_unlocked(array $store, ?array $original = null): array
 {
-    $normalized = dent_exams_normalize_store($store);
-    dent_write_json_file(dent_exams_store_path(), $normalized);
+    if ($original !== null && $store === $original) {
+        return $store;
+    }
+
+    $normalized = dent_exams_normalize_store($store, $original ?? []);
+    // Every answer on its own indented line made this file four times larger than its data.
+    dent_write_json_file(dent_exams_store_path(), $normalized, false, [
+        'currentVerified' => $original !== null,
+        'compact' => true,
+    ]);
 
     return $normalized;
 }
 
-function dent_exams_normalize_store(array $store): array
+function dent_exams_normalize_store(array $store, array $original = []): array
 {
     $settingsRaw = $store['courseSettings'] ?? [];
     if (!is_array($settingsRaw)) {
@@ -164,7 +179,9 @@ function dent_exams_normalize_store(array $store): array
             continue;
         }
 
-        $normalizedSettings[$courseKey] = dent_exams_normalize_course_setting($value);
+        $normalizedSettings[$courseKey] = ($original['courseSettings'][$key] ?? null) === $value
+            ? $value
+            : dent_exams_normalize_course_setting($value);
     }
     ksort($normalizedSettings);
 
@@ -180,7 +197,9 @@ function dent_exams_normalize_store(array $store): array
             continue;
         }
 
-        $normalizedRecords[$examKey] = dent_exams_normalize_exam_record($value);
+        $normalizedRecords[$examKey] = ($original['examRecords'][$key] ?? null) === $value
+            ? $value
+            : dent_exams_normalize_exam_record($value);
     }
     ksort($normalizedRecords);
 
@@ -516,7 +535,15 @@ function dent_exams_normalize_assessment_report(array $value): array
     $wrong = max(0, (int) ($value['wrong'] ?? 0));
     $unanswered = max(0, (int) ($value['unanswered'] ?? 0));
     $scoreTotal = $correct + $wrong + $unanswered;
-    $totalQuestions = max($reportedTotal, $scoreTotal, count($answers));
+    $topicBreakdown = dent_exams_normalize_topic_breakdown($value['topicBreakdown'] ?? ($value['topic_breakdown'] ?? []));
+    // Questions without an official key are answered but not graded, so the answer sheet can be longer than the score.
+    $totalQuestions = max($reportedTotal, $scoreTotal) ?: count($answers);
+    $gradedTotal = count($topicBreakdown) < 80 ? array_sum(array_column($topicBreakdown, 'total')) : 0;
+    if ($gradedTotal > 0 && $gradedTotal < $totalQuestions && $gradedTotal >= $correct + $wrong) {
+        $totalQuestions = $gradedTotal;
+        $unanswered = $gradedTotal - $correct - $wrong;
+        $scoreTotal = $gradedTotal;
+    }
 
     if ($totalQuestions > 0 && $scoreTotal < $totalQuestions) {
         $unanswered = max(0, $totalQuestions - $correct - $wrong);
@@ -548,7 +575,7 @@ function dent_exams_normalize_assessment_report(array $value): array
         'startedAt' => dent_exams_normalize_datetime_string((string) ($value['startedAt'] ?? ($value['started_at'] ?? $startedFallback)), $startedFallback),
         'submittedAt' => $submittedFallback,
         'updatedAt' => dent_exams_normalize_datetime_string((string) ($value['updatedAt'] ?? ($value['updated_at'] ?? $submittedFallback)), $submittedFallback),
-        'topicBreakdown' => dent_exams_normalize_topic_breakdown($value['topicBreakdown'] ?? ($value['topic_breakdown'] ?? [])),
+        'topicBreakdown' => $topicBreakdown,
         'mistakeQuestionIndexes' => dent_exams_normalize_question_index_list($value['mistakeQuestionIndexes'] ?? ($value['mistake_question_indexes'] ?? [])),
     ];
 }
@@ -824,9 +851,20 @@ function dent_exams_course_default_setting(string $catalogKey, string $courseSlu
     return dent_exams_default_course_setting($course);
 }
 
+/** API pages list courses from the light index; an exam's questions are loaded only when it is opened. */
+function dent_exams_use_catalog_index(?bool $enable = null): bool
+{
+    static $enabled = false;
+    if ($enable !== null) {
+        $enabled = $enable;
+    }
+
+    return $enabled;
+}
+
 function dent_exams_catalogs(): array
 {
-    $bank = dent_exams_bank();
+    $bank = dent_exams_use_catalog_index() ? dent_exams_bank_index() : dent_exams_bank();
     $catalogs = $bank['catalogs'] ?? [];
     return is_array($catalogs) ? $catalogs : [];
 }
@@ -916,87 +954,86 @@ function dent_exams_course_setting(array $store, string $catalogKey, string $cou
     return dent_exams_normalize_course_setting($current);
 }
 
+/** The stored record as is: the store is already normalized, so callers normalize only the entry they read. */
 function dent_exams_record(array $store, string $catalogKey, string $courseSlug, string $examSlug): array
 {
     $examKey = dent_exams_exam_key($catalogKey, $courseSlug, $examSlug);
-    if ($examKey === '') {
-        return dent_exams_default_exam_record();
+    $record = $examKey !== '' ? ($store['examRecords'][$examKey] ?? null) : null;
+
+    return is_array($record) ? array_merge(dent_exams_default_exam_record(), $record) : dent_exams_default_exam_record();
+}
+
+/** @return mixed one participant's entry in one of the record maps, or null */
+function dent_exams_record_entry(array $store, string $catalogKey, string $courseSlug, string $examSlug, string $map, string $participantKey)
+{
+    $cleanParticipant = dent_exams_clean_participant_key($participantKey);
+    $examKey = dent_exams_exam_key($catalogKey, $courseSlug, $examSlug);
+    if ($cleanParticipant === '' || $examKey === '') {
+        return null;
     }
 
-    $records = $store['examRecords'] ?? [];
-    $record = $records[$examKey] ?? null;
-    if (!is_array($record)) {
-        return dent_exams_default_exam_record();
-    }
-
-    return dent_exams_normalize_exam_record($record);
+    return $store['examRecords'][$examKey][$map][$cleanParticipant] ?? null;
 }
 
 function dent_exams_report_for_user(array $store, string $catalogKey, string $courseSlug, string $examSlug, string $participantKey): ?array
 {
-    $cleanParticipant = dent_exams_clean_participant_key($participantKey);
-    if ($cleanParticipant === '') {
-        return null;
-    }
-
-    $record = dent_exams_record($store, $catalogKey, $courseSlug, $examSlug);
-    $report = $record['reportsByUser'][$cleanParticipant] ?? null;
+    $report = dent_exams_record_entry($store, $catalogKey, $courseSlug, $examSlug, 'reportsByUser', $participantKey);
     return is_array($report) ? dent_exams_normalize_assessment_report($report) : null;
 }
 
 function dent_exams_flags_for_user(array $store, string $catalogKey, string $courseSlug, string $examSlug, string $participantKey): array
 {
-    $cleanParticipant = dent_exams_clean_participant_key($participantKey);
-    if ($cleanParticipant === '') {
-        return [];
-    }
-
-    $record = dent_exams_record($store, $catalogKey, $courseSlug, $examSlug);
-    return dent_exams_normalize_question_index_list($record['flagsByUser'][$cleanParticipant] ?? []);
+    return dent_exams_normalize_question_index_list(
+        dent_exams_record_entry($store, $catalogKey, $courseSlug, $examSlug, 'flagsByUser', $participantKey)
+    );
 }
 
 function dent_exams_reports_by_user(array $store, string $catalogKey, string $courseSlug, string $examSlug): array
 {
-    $record = dent_exams_record($store, $catalogKey, $courseSlug, $examSlug);
-    $reports = $record['reportsByUser'] ?? [];
+    $reports = dent_exams_record($store, $catalogKey, $courseSlug, $examSlug)['reportsByUser'] ?? [];
     return is_array($reports) ? $reports : [];
 }
 
 function dent_exams_attempts_for_user(array $store, string $catalogKey, string $courseSlug, string $examSlug, string $participantKey): array
 {
-    $cleanParticipant = dent_exams_clean_participant_key($participantKey);
-    if ($cleanParticipant === '') {
-        return [];
-    }
-    $record = dent_exams_record($store, $catalogKey, $courseSlug, $examSlug);
-    return dent_exams_normalize_attempt_history($record['attemptsByUser'][$cleanParticipant] ?? []);
+    return dent_exams_normalize_attempt_history(
+        dent_exams_record_entry($store, $catalogKey, $courseSlug, $examSlug, 'attemptsByUser', $participantKey)
+    );
 }
 
 function dent_exams_study_state_for_user(array $store, string $catalogKey, string $courseSlug, string $examSlug, string $participantKey): array
 {
-    $cleanParticipant = dent_exams_clean_participant_key($participantKey);
-    if ($cleanParticipant === '') {
-        return dent_exams_normalize_study_state([]);
-    }
-    $record = dent_exams_record($store, $catalogKey, $courseSlug, $examSlug);
-    return dent_exams_normalize_study_state($record['studyStateByUser'][$cleanParticipant] ?? []);
+    return dent_exams_normalize_study_state(
+        dent_exams_record_entry($store, $catalogKey, $courseSlug, $examSlug, 'studyStateByUser', $participantKey)
+    );
 }
 
-function dent_exams_learning_summary_index(array $store): array
+/** PHP turns {"0": …} into a JSON list; keep the per-question maps as objects for the browser. */
+function dent_exams_study_state_payload(array $studyState): array
+{
+    foreach (['notesByQuestion', 'struckOptionsByQuestion', 'highlightsByQuestion'] as $map) {
+        $studyState[$map] = (object) (is_array($studyState[$map] ?? null) ? $studyState[$map] : []);
+    }
+
+    return $studyState;
+}
+
+/** @param string $onlyParticipant when set, only that participant is counted */
+function dent_exams_learning_summary_index(array $store, string $onlyParticipant = ''): array
 {
     $index = [];
-    $records = is_array($store['examRecords'] ?? null) ? $store['examRecords'] : [];
-    foreach ($records as $record) {
+    foreach (is_array($store['examRecords'] ?? null) ? $store['examRecords'] : [] as $record) {
         if (!is_array($record)) {
             continue;
         }
-        $normalized = dent_exams_normalize_exam_record($record);
-        $participantKeys = array_values(array_unique(array_merge(
-            array_keys(is_array($normalized['attemptsByUser'] ?? null) ? $normalized['attemptsByUser'] : []),
-            array_keys(is_array($normalized['studyStateByUser'] ?? null) ? $normalized['studyStateByUser'] : [])
-        )));
+        $attemptsByUser = is_array($record['attemptsByUser'] ?? null) ? $record['attemptsByUser'] : [];
+        $studyByUser = is_array($record['studyStateByUser'] ?? null) ? $record['studyStateByUser'] : [];
+        $participantKeys = $onlyParticipant !== ''
+            ? array_filter([$onlyParticipant], static fn(string $key): bool => isset($attemptsByUser[$key]) || isset($studyByUser[$key]))
+            : array_keys($attemptsByUser + $studyByUser);
         foreach ($participantKeys as $participantKey) {
-            $cleanParticipant = dent_exams_clean_participant_key((string) $participantKey);
+            $participantKey = (string) $participantKey;
+            $cleanParticipant = dent_exams_clean_participant_key($participantKey);
             if ($cleanParticipant === '') {
                 continue;
             }
@@ -1010,15 +1047,14 @@ function dent_exams_learning_summary_index(array $store): array
                     'mistakeQuestionCount' => 0,
                 ];
             }
-            $attempts = dent_exams_normalize_attempt_history($normalized['attemptsByUser'][$cleanParticipant] ?? []);
-            $study = isset($normalized['studyStateByUser'][$cleanParticipant])
-                ? dent_exams_normalize_study_state($normalized['studyStateByUser'][$cleanParticipant])
-                : null;
+            $attempts = $attemptsByUser[$participantKey] ?? [];
+            $study = $studyByUser[$participantKey] ?? null;
             $index[$cleanParticipant]['examCount']++;
-            $index[$cleanParticipant]['attemptCount'] += count($attempts);
-            if ($study === null) {
+            $index[$cleanParticipant]['attemptCount'] += is_array($attempts) ? count($attempts) : 0;
+            if (!is_array($study)) {
                 continue;
             }
+            $study = dent_exams_normalize_study_state($study);
             $index[$cleanParticipant]['noteCount'] += count($study['notesByQuestion'] ?? []);
             foreach (($study['highlightsByQuestion'] ?? []) as $items) {
                 $index[$cleanParticipant]['highlightCount'] += is_array($items) ? count($items) : 0;
@@ -1047,18 +1083,12 @@ function dent_exams_user_learning_summary(array $store, string $participantKey):
     if ($cleanParticipant === '') {
         return $empty;
     }
-    $index = dent_exams_learning_summary_index($store);
+    $index = dent_exams_learning_summary_index($store, $cleanParticipant);
     return is_array($index[$cleanParticipant] ?? null) ? $index[$cleanParticipant] : $empty;
 }
 
 function dent_exams_activity_for_user(array $store, string $catalogKey, string $courseSlug, string $examSlug, string $participantKey): ?array
 {
-    $cleanParticipant = dent_exams_clean_participant_key($participantKey);
-    if ($cleanParticipant === '') {
-        return null;
-    }
-
-    $record = dent_exams_record($store, $catalogKey, $courseSlug, $examSlug);
-    $activity = $record['activityByUser'][$cleanParticipant] ?? null;
+    $activity = dent_exams_record_entry($store, $catalogKey, $courseSlug, $examSlug, 'activityByUser', $participantKey);
     return is_array($activity) ? dent_exams_normalize_exam_activity($activity) : null;
 }
