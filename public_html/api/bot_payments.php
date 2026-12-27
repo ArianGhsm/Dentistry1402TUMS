@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/payments_gateway.php';
+require_once __DIR__ . '/payments_reconcile.php';
 require_once __DIR__ . '/payment_handoff.php';
 
 /** Keep provider URLs internal and expose only the constrained browser launch URL. */
@@ -427,6 +428,30 @@ function dent_bot_payment_existing_needs_gateway_retry(array $order, ?int $nowEp
         || !dent_bot_payment_pending_reserves_slot($order, $nowEpoch);
 }
 
+/**
+ * Settles an unfinished order with its gateway before a new launch link is made for it. When the gateway
+ * gives no clear answer about a recent attempt, no second payment page is opened.
+ */
+function dent_bot_payment_settle_before_reissue(array $order): array
+{
+    if (payments_order_known_authorities($order) === []) {
+        return $order;
+    }
+    $verifyResult = null;
+    $order = payments_order_ask_gateway($order, 'reissue_check', ['timeoutSeconds' => 8], $verifyResult);
+    $startedAt = (int) payments_timestamp_or_null(
+        (string) (($order['payment_started_at'] ?? '') ?: ($order['created_at'] ?? ''))
+    );
+    if (!empty($verifyResult['inconclusive']) && time() - $startedAt < 86400) {
+        dent_error(
+            'وضعیت پرداخت قبلی هنوز از درگاه مشخص نشده است. چند دقیقه دیگر دوباره امتحان کنید.',
+            409,
+            ['code' => 'PAYMENT_REQUEST_IN_PROGRESS']
+        );
+    }
+    return $order;
+}
+
 function dent_bot_payment_archive_gateway_start(array $order, array $snapshot): array
 {
     $previousStart = is_array($snapshot['start'] ?? null) ? $snapshot['start'] : [];
@@ -745,6 +770,16 @@ function dent_bot_create_offer_payment(array $user, string $platform, string $pl
     $order = $gatewayRefreshed
         ? $created['retry']
         : (is_array($created['order'] ?? null) ? $created['order'] : []);
+    if ($gatewayRefreshed) {
+        // Someone may have paid on the earlier launch page: never hand out a second one before asking about it.
+        $settled = dent_bot_payment_settle_before_reissue($order);
+        if ((string) ($settled['status'] ?? '') === PAYMENTS_ORDER_STATUS_SUCCESS) {
+            $response = dent_bot_payment_existing_response($settled);
+            if (is_array($response)) {
+                return $response;
+            }
+        }
+    }
     $orderExtra = dent_bot_payment_extra($order);
     $gatewayTitle = $gatewayRefreshed
         ? (string) (($orderExtra['bot_offer_title'] ?? '') ?: $title)
@@ -795,7 +830,7 @@ function dent_bot_create_offer_payment(array $user, string $platform, string $pl
     $redirectUrl = dent_bot_payment_public_redirect($startResult, (string) ($order['gateway'] ?? ''));
     payments_with_store_lock(static function (array &$store) use ($order, $startResult, $gatewayRefreshed): void {
         $index = payments_find_order_index_by_id($store, (int) ($order['id'] ?? 0));
-        if ($index < 0) {
+        if ($index < 0 || (string) ($store['orders'][$index]['status'] ?? '') === PAYMENTS_ORDER_STATUS_SUCCESS) {
             return;
         }
         $current = $store['orders'][$index];

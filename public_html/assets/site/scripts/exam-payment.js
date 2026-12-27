@@ -20,8 +20,11 @@
         feedbackKind: "",
         discountCode: "",
         quote: null,
-        quoteLoading: false
+        quoteLoading: false,
+        checking: false
     };
+    var recheckTimer = null;
+    var rechecks = 0;
 
     function escapeHtml(value) {
         return String(value == null ? "" : value).replace(/[&<>"]/g, function (char) {
@@ -172,9 +175,11 @@
         if (!state.result) {
             return "";
         }
-        var success = String(state.result.status || "") === "success";
+        var status = String(state.result.status || "");
+        var success = status === "success";
+        var pending = status === "pending";
         return [
-            '<section class="exam-payment-result ' + (success ? "is-success" : "is-error") + '">',
+            '<section class="exam-payment-result ' + (success ? "is-success" : (pending ? "is-pending" : "is-error")) + '" role="status">',
             '  <h3>' + escapeHtml(success ? "نتیجه پرداخت" : "وضعیت پرداخت") + "</h3>",
             '  <p>' + escapeHtml(state.result.message || "") + "</p>",
             '  <p>وضعیت: ' + escapeHtml(state.result.statusLabel || "—") + "</p>",
@@ -183,8 +188,14 @@
                 : "",
             '  <p>زمان ثبت: ' + escapeHtml(formatDateTime(state.result.createdAt, "—")) + "</p>",
             "  " + (state.result.refId ? '<p>کد مرجع: <span dir="ltr">' + escapeHtml(state.result.refId) + "</span></p>" : ""),
+            pending ? '  <button id="exam-payment-recheck" class="exam-payment-secondary-btn" type="button"' + (state.checking ? " disabled" : "") + '>' + (state.checking ? "در حال بررسی..." : "بررسی دوباره وضعیت") + "</button>" : "",
             "</section>"
         ].join("");
+    }
+
+    /* The payer is back but the gateway has not answered yet: a second payment could take the money twice. */
+    function awaitingGateway() {
+        return !!state.result && String(state.result.status || "") === "pending" && !!state.result.awaitingGateway;
     }
 
     function loginGuardHtml() {
@@ -236,7 +247,7 @@
 
         var access = course.access || {};
         var features = Array.isArray(course.paymentHighlights) ? course.paymentHighlights : [];
-        var canPay = course.paymentMode === "paid" && !access.hasAccess && access.canPurchase && !access.requiresLogin;
+        var canPay = course.paymentMode === "paid" && !access.hasAccess && access.canPurchase && !access.requiresLogin && !awaitingGateway();
         var quote = currentQuote(course);
         var headlineChip = course.paymentMode === "paid"
             ? '<span class="exam-payment-chip">دسترسی یک‌باره برای کل درس</span>'
@@ -249,6 +260,8 @@
             actionHtml = '<div class="exam-payment-action"><a class="exam-payment-btn" href="' + escapeHtml(course.path || "/exams/") + '">ورود به آزمون‌های درس</a></div>';
         } else if (access.requiresLogin) {
             actionHtml = '<div class="exam-payment-login">' + loginGuardHtml() + "</div>";
+        } else if (access.canPurchase && awaitingGateway()) {
+            actionHtml = '<div class="exam-payment-action"><button class="exam-payment-btn" type="button" disabled>در انتظار پاسخ درگاه</button></div>';
         } else if (access.canPurchase) {
             actionHtml = '<div class="exam-payment-action"><button id="exam-payment-submit" class="exam-payment-btn" type="button"' + (state.paying || state.quoteLoading ? " disabled" : "") + '>' + (state.paying ? "در حال انتقال به درگاه..." : "پرداخت و فعال‌سازی دسترسی") + "</button></div>";
         } else {
@@ -297,7 +310,8 @@
     }
 
     function setError(message) {
-        root.innerHTML = '<section class="exam-payment-panel"><p class="exam-payment-panel__copy">' + escapeHtml(message || "بارگذاری انجام نشد.") + "</p></section>";
+        root.innerHTML = '<section class="exam-payment-panel" role="alert"><p class="exam-payment-panel__copy">' + escapeHtml(message || "بارگذاری انجام نشد.") +
+            '</p><button id="exam-payment-retry" class="exam-payment-btn" type="button">تلاش دوباره</button></section>';
     }
 
     function loadCourse() {
@@ -334,7 +348,14 @@
         if (!paymentOrderToken) {
             return Promise.resolve();
         }
+        window.clearTimeout(recheckTimer);
+        state.checking = true;
         return paymentsGet("publicOrderResult", { orderToken: paymentOrderToken }).then(function (payload) {
+            state.checking = false;
+            if (!payload || !payload.success) {
+                state.feedback = (payload && payload.error) || "وضعیت پرداخت دریافت نشد.";
+                state.feedbackKind = "error";
+            }
             if (payload && payload.success && payload.order) {
                 state.result = payload.order;
                 state.feedback = "";
@@ -343,10 +364,15 @@
             if (state.result && String(state.result.status || "") === "success") {
                 return loadCourse();
             }
-            renderPayment();
+            if (state.course) renderPayment();
+            if (awaitingGateway() && rechecks < 12) {
+                rechecks += 1;
+                recheckTimer = window.setTimeout(loadOrderResult, 8000);
+            }
             return null;
         }).catch(function () {
-            renderPayment();
+            state.checking = false;
+            if (state.course) renderPayment();
         });
     }
 
@@ -429,6 +455,24 @@
         }
         if (event.target && event.target.id === "exam-payment-submit") {
             submitPayment();
+            return;
+        }
+        if (event.target && event.target.id === "exam-payment-retry") {
+            loadCourse().then(loadOrderResult);
+            return;
+        }
+        if (event.target && event.target.id === "exam-payment-recheck") {
+            loadOrderResult();
+            renderPayment();
+        }
+    });
+
+    window.addEventListener("pageshow", function (event) {
+        /* Back from the gateway page: the browser may restore this page with its button still locked. */
+        if (event.persisted && state.course) {
+            state.paying = false;
+            state.feedback = "";
+            renderPayment();
         }
     });
 
@@ -437,10 +481,14 @@
             return;
         }
         state.discountCode = String(event.target.value || "");
-        if (!state.discountCode.trim()) {
+        if (!state.discountCode.trim() && Number(state.quote && state.quote.discountAmount || 0) > 0) {
+            /* Without the code the full price is charged, so the page has to show it too. */
             state.quote = defaultQuote(state.course);
-            state.feedback = "";
+            state.feedback = "کد تخفیف برداشته شد.";
             state.feedbackKind = "";
+            renderPayment();
+            var input = document.getElementById("exam-payment-discount-code");
+            if (input) input.focus();
         }
     });
 

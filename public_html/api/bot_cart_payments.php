@@ -563,6 +563,16 @@ function dent_bot_create_cart_payment(array $user, string $platform, string $pla
     $order = $gatewayRefreshed
         ? $created['retry']
         : (is_array($created['order'] ?? null) ? $created['order'] : []);
+    if ($gatewayRefreshed) {
+        // Someone may have paid on the earlier launch page: never hand out a second one before asking about it.
+        $settled = dent_bot_payment_settle_before_reissue($order);
+        if ((string) ($settled['status'] ?? '') === PAYMENTS_ORDER_STATUS_SUCCESS) {
+            $response = dent_bot_payment_existing_response($settled);
+            if (is_array($response)) {
+                return $response;
+            }
+        }
+    }
     $checkoutItems = dent_bot_payment_cart_items($order);
     if ($checkoutItems === []) {
         dent_error('جزئیات سبد پرداخت معتبر نیست.', 409, ['code' => 'BOT_CART_SNAPSHOT_MISSING']);
@@ -645,7 +655,7 @@ function dent_bot_create_cart_payment(array $user, string $platform, string $pla
     payments_with_store_lock(
         static function (array &$store) use ($order, $startResult, $gatewayRefreshed): void {
             $index = payments_find_order_index_by_id($store, (int) ($order['id'] ?? 0));
-            if ($index < 0) {
+            if ($index < 0 || (string) ($store['orders'][$index]['status'] ?? '') === PAYMENTS_ORDER_STATUS_SUCCESS) {
                 return;
             }
             $current = $store['orders'][$index];

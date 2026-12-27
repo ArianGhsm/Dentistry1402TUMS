@@ -236,7 +236,7 @@ body.quiz-page .exam-back-link__label {
 
 body.quiz-page .exam-back-link__meta {
     color: var(--exam-text-muted);
-    font-size: 0.72rem;
+    font-size: 0.75rem;
     line-height: 1.35;
     white-space: nowrap;
     overflow: hidden;
@@ -650,7 +650,7 @@ body.quiz-page .exam-mini-stat {
 
 body.quiz-page .exam-mini-stat strong {
     color: var(--exam-text-muted);
-    font-size: 0.72rem;
+    font-size: 0.75rem;
 }
 
 body.quiz-page .exam-mini-stat span {
@@ -812,7 +812,7 @@ html[data-performance-mode="lite"] body.quiz-page .exam-panel {
         flex: 0 0 auto;
         padding: .28rem .5rem;
         border-radius: 7px;
-        font-size: .67rem;
+        font-size: 0.75rem;
     }
 
     body.quiz-page .exam-stage-head--launch .exam-meta-strip {
@@ -835,7 +835,7 @@ html[data-performance-mode="lite"] body.quiz-page .exam-panel {
         border: 0;
         border-radius: 0;
         background: transparent;
-        font-size: .7rem;
+        font-size: 0.75rem;
     }
 
     body.quiz-page .exam-launch-copy .exam-stage-title {
@@ -861,7 +861,7 @@ html[data-performance-mode="lite"] body.quiz-page .exam-panel {
     }
 
     body.quiz-page .exam-launch-panel__eyebrow {
-        font-size: .68rem;
+        font-size: 0.75rem;
     }
 
     body.quiz-page .exam-launch-panel__title {
@@ -995,7 +995,7 @@ body.quiz-page .exam-mode-pill__copy strong {
 
 body.quiz-page .exam-mode-pill__copy small {
     color: var(--exam-text-muted);
-    font-size: 0.7rem;
+    font-size: 0.75rem;
     font-weight: 650;
     line-height: 1.55;
 }
@@ -1008,7 +1008,7 @@ body.quiz-page .exam-mode-pill__indicator {
     border: 1px solid var(--exam-line-strong);
     border-radius: 50%;
     color: transparent;
-    font-size: 0.68rem;
+    font-size: 0.75rem;
     font-weight: 950;
 }
 
@@ -1075,7 +1075,7 @@ body.quiz-page .exam-mode-pills--compact .exam-mode-pill__indicator {
     }
 
     body.quiz-page .exam-mode-pill__copy small {
-        font-size: 0.64rem;
+        font-size: 0.75rem;
     }
 }
 
@@ -1117,7 +1117,7 @@ body.quiz-page .exam-custom-builder__grid label {
     display: grid;
     gap: 0.35rem;
     color: var(--exam-text-muted);
-    font-size: 0.74rem;
+    font-size: 0.75rem;
 }
 
 body.quiz-page .exam-custom-builder__grid select,
@@ -1142,7 +1142,7 @@ body.quiz-page .exam-custom-builder__actions {
 body.quiz-page .exam-custom-builder > p {
     margin: 0;
     padding: 0 0.9rem 0.85rem;
-    font-size: 0.72rem;
+    font-size: 0.75rem;
     line-height: 1.7;
 }
 
@@ -1160,7 +1160,7 @@ body.quiz-page .exam-question-difficulty {
     border-radius: var(--radius-pill);
     color: var(--exam-text-muted);
     background: var(--exam-surface-soft);
-    font-size: 0.68rem;
+    font-size: 0.75rem;
 }
 
 body.quiz-page .exam-question-difficulty[data-level="hard"] {
@@ -1192,7 +1192,7 @@ body.quiz-page .exam-case-card__head {
 
 body.quiz-page .exam-case-card__head span {
     color: var(--exam-accent-strong);
-    font-size: 0.72rem;
+    font-size: 0.75rem;
 }
 
 body.quiz-page .exam-case-card p,
@@ -1214,7 +1214,7 @@ body.quiz-page .exam-case-card dl div {
 
 body.quiz-page .exam-case-card dt {
     color: var(--exam-text-muted);
-    font-size: 0.68rem;
+    font-size: 0.75rem;
 }
 
 body.quiz-page .exam-case-card dd {
@@ -1268,13 +1268,13 @@ body.quiz-page .exam-media-card button span {
     border-radius: var(--radius-pill);
     color: var(--exam-surface);
     background: color-mix(in srgb, var(--exam-text) 82%, transparent);
-    font-size: 0.66rem;
+    font-size: 0.75rem;
 }
 
 body.quiz-page .exam-media-card figcaption {
     padding: 0.55rem 0.7rem;
     color: var(--exam-text-muted);
-    font-size: 0.72rem;
+    font-size: 0.75rem;
 }
 
 body.quiz-page .exam-dialog-backdrop--media {
@@ -1305,7 +1305,7 @@ body.quiz-page .exam-media-viewer__tools {
 
 body.quiz-page .exam-media-viewer__head span {
     color: var(--exam-text-muted);
-    font-size: 0.7rem;
+    font-size: 0.75rem;
 }
 
 body.quiz-page .exam-media-viewer__head h2 {
@@ -1657,7 +1657,7 @@ body.quiz-page .exam-owner-panel__hint {
     border: 1px solid var(--exam-line);
     background: var(--exam-chip-bg);
     color: var(--exam-text-muted);
-    font-size: 0.72rem;
+    font-size: 0.75rem;
     font-weight: 820;
     width: fit-content;
 }
@@ -1709,7 +1709,7 @@ body.quiz-page .exam-owner-metric {
 body.quiz-page .exam-owner-metric__label,
 body.quiz-page .exam-owner-row__metric span {
     color: var(--exam-text-muted);
-    font-size: 0.72rem;
+    font-size: 0.75rem;
     font-weight: 780;
 }
 
@@ -1723,7 +1723,7 @@ body.quiz-page .exam-owner-row__metric strong {
 
 body.quiz-page .exam-owner-metric__meta {
     color: var(--exam-text-muted);
-    font-size: 0.68rem;
+    font-size: 0.75rem;
     line-height: 1.5;
 }
 
@@ -1801,7 +1801,7 @@ body.quiz-page .exam-owner-row__type {
     border-radius: var(--radius-pill);
     background: var(--exam-chip-bg);
     color: var(--exam-accent);
-    font-size: 0.72rem;
+    font-size: 0.75rem;
     font-weight: 820;
 }
 
@@ -1960,7 +1960,7 @@ body.quiz-page .exam-option-tag {
     border-radius: var(--radius-pill);
     background: var(--exam-surface-strong);
     color: var(--exam-text-muted);
-    font-size: 0.71rem;
+    font-size: 0.75rem;
     font-weight: 760;
 }
 
@@ -2067,7 +2067,7 @@ body.quiz-page .exam-answer-card__fact.is-warning {
 
 body.quiz-page .exam-answer-card__fact-label {
     color: var(--exam-text-muted);
-    font-size: 0.72rem;
+    font-size: 0.75rem;
     font-weight: 780;
     line-height: 1.4;
 }
@@ -2138,7 +2138,7 @@ body.quiz-page .exam-answer-card__reference {
     padding-top: 0.5rem;
     border-top: 1px solid var(--exam-line);
     color: var(--exam-text-muted);
-    font-size: 0.74rem;
+    font-size: 0.75rem;
     line-height: 1.7;
     text-align: right;
     direction: rtl;
@@ -2218,7 +2218,7 @@ body.quiz-page .exam-compact-metric {
 
 body.quiz-page .exam-compact-metric__label {
     color: var(--exam-text-muted);
-    font-size: 0.64rem;
+    font-size: 0.75rem;
     font-weight: 760;
 }
 
@@ -2264,12 +2264,12 @@ body.quiz-page .exam-compact-filter-row .exam-filter-pill {
     min-height: 35px;
     padding: 0.42rem 0.25rem;
     border-radius: 14px;
-    font-size: 0.72rem;
+    font-size: 0.75rem;
     font-weight: 820;
 }
 
 body.quiz-page .exam-compact-filter-row .exam-filter-pill span {
-    font-size: 0.62rem;
+    font-size: 0.75rem;
 }
 
 body.quiz-page .exam-compact-primary-row,
@@ -2292,7 +2292,7 @@ body.quiz-page .exam-compact-actions-row .exam-btn {
 
 body.quiz-page .exam-compact-note {
     color: var(--exam-text-muted);
-    font-size: 0.74rem;
+    font-size: 0.75rem;
     line-height: 1.55;
     text-align: center;
 }
@@ -2350,7 +2350,7 @@ body.quiz-page .exam-compact-tools__body--report .exam-btn {
 body.quiz-page .exam-compact-tools__body .exam-btn {
     min-height: 34px;
     border-radius: 14px;
-    font-size: 0.73rem;
+    font-size: 0.75rem;
 }
 
 body.quiz-page .exam-compact-report-hero {
@@ -2373,13 +2373,13 @@ body.quiz-page .exam-compact-report-hero__copy {
 
 body.quiz-page .exam-compact-report-hero__label {
     color: var(--exam-text-soft);
-    font-size: 0.74rem;
+    font-size: 0.75rem;
     font-weight: 820;
 }
 
 body.quiz-page .exam-compact-report-hero__meta {
     color: var(--exam-text-muted);
-    font-size: 0.68rem;
+    font-size: 0.75rem;
     line-height: 1.4;
 }
 
@@ -2408,7 +2408,7 @@ body.quiz-page .exam-filter-pill {
 
 body.quiz-page .exam-filter-pill span {
     color: var(--exam-text-muted);
-    font-size: 0.72rem;
+    font-size: 0.75rem;
 }
 
 body.quiz-page .exam-filter-pill.is-active {
@@ -3049,7 +3049,7 @@ body.quiz-page .exam-map-question:focus-visible {
         min-height: 36px;
         padding: 0.44rem 0.52rem;
         border-radius: 14px;
-        font-size: 0.74rem;
+        font-size: 0.75rem;
     }
 
     body.quiz-page .exam-rail__pill,
@@ -3057,7 +3057,7 @@ body.quiz-page .exam-map-question:focus-visible {
         inline-size: 32px;
         block-size: 32px;
         border-radius: 11px;
-        font-size: 0.74rem;
+        font-size: 0.75rem;
     }
 
     body.quiz-page .exam-compact-panel {
@@ -3074,7 +3074,7 @@ body.quiz-page .exam-map-question:focus-visible {
     }
 
     body.quiz-page .exam-compact-summary .exam-compact-metric__label {
-        font-size: 0.6rem;
+        font-size: 0.75rem;
     }
 
     body.quiz-page .exam-compact-summary .exam-compact-metric__value {
@@ -3141,7 +3141,7 @@ body.quiz-page .exam-map-question:focus-visible {
     body.quiz-page .exam-question-flag {
         min-height: 28px;
         padding-inline: 0.58rem;
-        font-size: 0.71rem;
+        font-size: 0.75rem;
     }
 
     body.quiz-page .exam-question-flag {
@@ -3168,7 +3168,7 @@ body.quiz-page .exam-map-question:focus-visible {
         inline-size: 28px;
         block-size: 28px;
         border-radius: 10px;
-        font-size: 0.74rem;
+        font-size: 0.75rem;
     }
 
     body.quiz-page .exam-option-copy {
@@ -3179,7 +3179,7 @@ body.quiz-page .exam-map-question:focus-visible {
     body.quiz-page .exam-option-tag {
         min-height: 26px;
         padding: 0.18rem 0.48rem;
-        font-size: 0.64rem;
+        font-size: 0.75rem;
     }
 
     body.quiz-page .exam-note-card,
@@ -3191,14 +3191,14 @@ body.quiz-page .exam-map-question:focus-visible {
     body.quiz-page .exam-answer-card__label {
         min-height: 28px;
         padding: 0.28rem 0.64rem;
-        font-size: 0.69rem;
+        font-size: 0.75rem;
     }
 
     body.quiz-page .exam-answer-card__copy,
     body.quiz-page .exam-answer-card__body,
     body.quiz-page .exam-answer-card__section-copy,
     body.quiz-page .exam-note-card {
-        font-size: 0.73rem;
+        font-size: 0.75rem;
         line-height: 1.52;
     }
 
@@ -3213,11 +3213,11 @@ body.quiz-page .exam-map-question:focus-visible {
 
     body.quiz-page .exam-answer-card__fact-label,
     body.quiz-page .exam-answer-card__fact-value {
-        font-size: 0.69rem;
+        font-size: 0.75rem;
     }
 
     body.quiz-page .exam-answer-card__reference {
-        font-size: 0.68rem;
+        font-size: 0.75rem;
     }
 
     body.quiz-page .exam-question-actions .exam-btn,
@@ -3225,7 +3225,7 @@ body.quiz-page .exam-map-question:focus-visible {
         min-height: 36px;
         padding-inline: 0.22rem;
         border-radius: 14px;
-        font-size: 0.74rem;
+        font-size: 0.75rem;
     }
 
     body.quiz-page .exam-label--full {
@@ -3274,7 +3274,7 @@ body.quiz-page .exam-map-question:focus-visible {
         inline-size: 30px;
         block-size: 30px;
         border-radius: 10px;
-        font-size: 0.7rem;
+        font-size: 0.75rem;
     }
 
     body.quiz-page .exam-question-text {
@@ -3302,7 +3302,7 @@ body.quiz-page .exam-map-question:focus-visible {
     body.quiz-page .exam-compact-filter-row .exam-filter-pill {
         min-height: 33px;
         padding-inline: 0.18rem;
-        font-size: 0.68rem;
+        font-size: 0.75rem;
     }
 
     body.quiz-page .exam-compact-note {
@@ -3355,7 +3355,7 @@ body.quiz-page .exam-map-question:focus-visible {
     body.quiz-page .exam-feedback {
         min-height: 28px;
         padding: 0.26rem 0.68rem;
-        font-size: 0.7rem;
+        font-size: 0.75rem;
     }
 
     body.quiz-page .exam-stage-title {
@@ -3476,7 +3476,7 @@ body.quiz-page .exam-map-question:focus-visible {
         min-width: 0;
         min-height: 44px;
         padding-inline: 0.34rem;
-        font-size: 0.7rem;
+        font-size: 0.75rem;
         white-space: normal;
         text-align: center;
         line-height: 1.35;
@@ -3687,7 +3687,7 @@ body.quiz-page .exam-study-tools__summary {
 
 body.quiz-page .exam-study-tools__badges {
     color: var(--exam-accent);
-    font-size: 0.72rem;
+    font-size: 0.75rem;
 }
 
 body.quiz-page .exam-study-tools__body {
@@ -3778,7 +3778,7 @@ body.quiz-page .exam-distractor-row.is-selected {
 
 body.quiz-page .exam-distractor-row__label {
     color: var(--exam-danger);
-    font-size: 0.72rem;
+    font-size: 0.75rem;
     font-weight: 850;
 }
 
@@ -3823,7 +3823,7 @@ body.quiz-page .exam-report-insight > summary strong {
 
 body.quiz-page .exam-report-insight > summary small {
     color: var(--exam-text-muted);
-    font-size: 0.72rem;
+    font-size: 0.75rem;
 }
 
 body.quiz-page .exam-topic-breakdown,
@@ -3886,7 +3886,7 @@ body.quiz-page .exam-mistake-summary p,
 body.quiz-page .exam-report-insight__empty {
     margin: 0;
     color: var(--exam-text-muted);
-    font-size: 0.74rem;
+    font-size: 0.75rem;
     line-height: 1.65;
 }
 
@@ -4573,7 +4573,7 @@ body.quiz-page :is(.exam-btn, .exam-rail__nav, .exam-rail__pill, .exam-focus-bar
         flex: 0 0 auto !important;
         padding: .28rem .5rem !important;
         border-radius: 7px !important;
-        font-size: .67rem !important;
+        font-size: 0.75rem !important;
     }
 
     body.quiz-page .exam-launch-grid {
@@ -4592,7 +4592,7 @@ body.quiz-page :is(.exam-btn, .exam-rail__nav, .exam-rail__pill, .exam-focus-bar
         border: 0 !important;
         border-radius: 0 !important;
         background: transparent !important;
-        font-size: .7rem !important;
+        font-size: 0.75rem !important;
     }
 
     body.quiz-page .exam-launch-copy .exam-stage-title {
@@ -4744,4 +4744,55 @@ body.quiz-page .exam-mode-pills:not(.exam-mode-pills--compact) .exam-mode-pill.i
         width: 100% !important;
         max-width: none !important;
     }
+}
+
+/* ---------------------------------------------------------------------------
+ * Touch sizes: every control in a session is at least 44px (DESIGN.md), also
+ * the ones the older phone rules above and quiz-2026.css made smaller.
+ * ------------------------------------------------------------------------- */
+body.quiz-page :is(
+    .exam-btn,
+    .exam-filter-pill,
+    .exam-mode-pill,
+    .exam-rail__nav,
+    .exam-compact-tools__summary,
+    .exam-focus-bar__button,
+    .exam-back-link,
+    .exam26-course,
+    .exam-media-viewer button
+) {
+    min-height: 44px !important;
+}
+
+body.quiz-page .exam-compact-toolbar > .exam-btn,
+body.quiz-page .exam-compact-tools__body .exam-btn {
+    min-height: 44px !important;
+}
+
+body.quiz-page .exam26-course {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 0.3em;
+    margin-bottom: 0;
+}
+
+body.quiz-page .exam-focus-bar {
+    row-gap: 4px;
+    padding-block: 6px 10px !important;
+}
+
+body.quiz-page .exam-option-strike {
+    width: 44px !important;
+    min-width: 44px !important;
+    min-height: 44px !important;
+}
+
+body.quiz-page .exam-rail__pill {
+    inline-size: 44px;
+    block-size: 44px;
+}
+
+body.quiz-page .exam-media-viewer__head > button {
+    min-width: 44px;
 }

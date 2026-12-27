@@ -16,6 +16,13 @@ function dent_exams_bank(): array
         return $bank;
     }
 
+    $buildLock = dent_exams_bank_build_lock();
+    $cached = dent_exams_bank_load_from_cache();
+    if (is_array($cached)) {
+        $bank = $cached;
+        return $bank;
+    }
+
     $json = <<<'JSON'
 {
   "catalogs": {

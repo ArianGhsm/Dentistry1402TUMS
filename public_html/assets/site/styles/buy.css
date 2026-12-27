@@ -98,7 +98,7 @@ body.buy-page .site-header {
 
 .buy-search input {
     width: 100%;
-    min-height: 42px;
+    min-height: 44px;
     border: 0;
     background: transparent;
     color: var(--text-primary);
@@ -111,8 +111,8 @@ body.buy-page .site-header {
 }
 
 .buy-icon-btn {
-    min-width: 42px;
-    height: 42px;
+    min-width: 44px;
+    height: 44px;
     border: 1px solid var(--border-color);
     border-radius: 8px;
     background: var(--commerce-surface);
@@ -183,7 +183,7 @@ body.buy-page .site-header {
 
 .buy-trust-strip a,
 .buy-secondary-btn {
-    min-height: 38px;
+    min-height: 44px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -229,7 +229,7 @@ body.buy-page .site-header {
 
 .buy-location small {
     color: var(--text-tertiary);
-    font-size: 0.72rem;
+    font-size: 0.75rem;
     font-weight: 680;
     white-space: nowrap;
 }
@@ -253,7 +253,7 @@ body.buy-page .site-header {
     align-content: center;
     justify-items: center;
     gap: 0.34rem;
-    font-size: 0.72rem;
+    font-size: 0.75rem;
     font-weight: 760;
     transition: background 0.16s ease, color 0.16s ease;
 }
@@ -326,7 +326,7 @@ body.buy-page .site-header {
 
 .buy-filter-chip,
 .buy-report-btn {
-    min-height: 34px;
+    min-height: 44px;
     border: 1px solid var(--border-color);
     border-radius: 8px;
     background: var(--commerce-surface);
@@ -412,7 +412,7 @@ body.buy-page .site-header {
 
 .buy-owner-tabs button,
 .payments-stepper button {
-    min-height: 38px;
+    min-height: 44px;
     border: 1px solid var(--border-color);
     border-radius: 8px;
     background: var(--commerce-surface-muted);
@@ -435,7 +435,7 @@ body.buy-page .site-header {
 }
 
 .payments-stepper button {
-    width: 38px;
+    width: 44px;
     padding-inline: 0;
     font-variant-numeric: tabular-nums;
 }
@@ -491,7 +491,7 @@ body.buy-page .site-header {
     align-items: center;
     width: fit-content;
     color: var(--commerce-accent-strong);
-    font-size: 0.72rem;
+    font-size: 0.75rem;
     font-weight: 900;
 }
 
@@ -574,7 +574,7 @@ body.buy-page .site-header {
     color: var(--text-tertiary);
     display: grid;
     place-items: center;
-    font-size: 0.72rem;
+    font-size: 0.75rem;
 }
 
 .buy-item-card__hero img,
@@ -611,7 +611,7 @@ body.buy-page .site-header {
     border-radius: 8px;
     background: rgba(0, 0, 0, 0.46);
     color: #fff;
-    font-size: 0.68rem;
+    font-size: 0.75rem;
     font-weight: 850;
 }
 
@@ -654,7 +654,7 @@ body.buy-page .site-header {
 }
 
 .buy-card-link {
-    min-height: 34px;
+    min-height: 44px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -667,8 +667,8 @@ body.buy-page .site-header {
 }
 
 .buy-card-icon-btn {
-    min-width: 34px;
-    height: 34px;
+    min-width: 44px;
+    height: 44px;
     border: 1px solid var(--border-color);
     border-radius: 8px;
     background: var(--surface-solid);
@@ -694,7 +694,7 @@ body.buy-page .site-header {
     border: 1px solid var(--border-color);
     background: var(--surface-muted);
     color: var(--text-secondary);
-    font-size: 0.68rem;
+    font-size: 0.75rem;
     font-weight: 860;
     white-space: nowrap;
 }
@@ -799,7 +799,7 @@ body.buy-page .site-header {
     border-radius: 8px;
     background: rgba(0, 0, 0, 0.48);
     color: #fff;
-    font-size: 0.72rem;
+    font-size: 0.75rem;
     font-weight: 850;
 }
 
@@ -835,7 +835,7 @@ body.buy-page .site-header {
 
 .buy-breadcrumb {
     color: var(--text-tertiary);
-    font-size: 0.74rem;
+    font-size: 0.75rem;
     font-weight: 760;
 }
 
@@ -879,7 +879,7 @@ body.buy-page .site-header {
 .buy-result-row span,
 .buy-spec-row span {
     color: var(--text-tertiary);
-    font-size: 0.72rem;
+    font-size: 0.75rem;
     font-weight: 720;
 }
 
@@ -1100,7 +1100,7 @@ body.buy-page .site-header {
     justify-content: center;
     background: var(--commerce-accent-soft);
     color: var(--commerce-accent-strong);
-    font-size: 0.72rem;
+    font-size: 0.75rem;
     font-weight: 920;
 }
 
@@ -1252,7 +1252,7 @@ body.buy-page .site-header {
 
 .buy-gateway-option__meta {
     color: var(--text-tertiary);
-    font-size: 0.72rem;
+    font-size: 0.75rem;
 }
 
 .buy-gateway-option__badge {
@@ -1262,7 +1262,7 @@ body.buy-page .site-header {
     background: var(--surface-solid);
     border: 1px solid var(--border-color);
     color: var(--commerce-accent-strong);
-    font-size: 0.68rem;
+    font-size: 0.75rem;
     font-weight: 900;
     display: inline-flex;
     align-items: center;
@@ -1363,7 +1363,7 @@ body.buy-page .site-header {
 
 .buy-floating-bar span {
     color: var(--text-tertiary);
-    font-size: 0.68rem;
+    font-size: 0.75rem;
     font-weight: 740;
 }
 
@@ -1408,7 +1408,7 @@ body.buy-page .site-header {
 .buy-cart-dock__copy span,
 .buy-cart-dock__copy small {
     color: var(--text-secondary);
-    font-size: 0.74rem;
+    font-size: 0.75rem;
     line-height: 1.7;
 }
 
@@ -1506,7 +1506,7 @@ body.buy-page .site-header {
     display: grid;
     place-items: center;
     color: var(--text-tertiary);
-    font-size: 0.72rem;
+    font-size: 0.75rem;
 }
 
 .buy-cart-card__media img {
@@ -1534,7 +1534,7 @@ body.buy-page .site-header {
 .buy-cart-card__body p,
 .buy-cart-card__body small {
     color: var(--text-secondary);
-    font-size: 0.74rem;
+    font-size: 0.75rem;
     line-height: 1.8;
 }
 
@@ -1559,7 +1559,7 @@ body.buy-page .site-header {
 .buy-cart-quantity {
     width: max-content;
     display: inline-grid;
-    grid-template-columns: 34px minmax(38px, auto) 34px;
+    grid-template-columns: 44px minmax(38px, auto) 44px;
     align-items: center;
     border: 1px solid var(--border-color);
     border-radius: 8px;
@@ -1568,8 +1568,8 @@ body.buy-page .site-header {
 }
 
 .buy-cart-quantity button {
-    min-width: 34px;
-    min-height: 34px;
+    min-width: 44px;
+    min-height: 44px;
     border: 0;
     background: transparent;
     color: var(--commerce-accent-strong);
@@ -1640,7 +1640,7 @@ body.buy-page .site-header {
     text-overflow: ellipsis;
     white-space: nowrap;
     color: var(--text-tertiary);
-    font-size: 0.68rem;
+    font-size: 0.75rem;
     font-weight: 760;
     line-height: 1.5;
 }
@@ -1708,7 +1708,7 @@ body.buy-page .site-header {
 
 .buy-cart-total span {
     color: var(--text-tertiary);
-    font-size: 0.72rem;
+    font-size: 0.75rem;
     font-weight: 780;
 }
 
@@ -1937,7 +1937,7 @@ body.buy-modal-open {
 
 .buy-manage-nav a,
 .buy-manage-subtabs button {
-    min-height: 38px;
+    min-height: 44px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -2010,7 +2010,7 @@ body.buy-modal-open {
 
 .buy-manage-folder span,
 .buy-manage-folder small {
-    font-size: 0.72rem;
+    font-size: 0.75rem;
     font-weight: 800;
 }
 
@@ -2170,7 +2170,7 @@ body.buy-modal-open {
 .buy-page .payments-field > span,
 .buy-page .payments-field-label {
     color: var(--text-secondary);
-    font-size: 0.74rem;
+    font-size: 0.75rem;
     font-weight: 800;
 }
 
@@ -2183,7 +2183,7 @@ body.buy-modal-open {
 .buy-page .payments-field textarea,
 .buy-page .payments-field select {
     width: 100%;
-    min-height: 42px;
+    min-height: 44px;
     border: 1px solid var(--border-color);
     border-radius: 8px;
     background: var(--surface-solid);
@@ -2297,7 +2297,7 @@ body.buy-modal-open {
     gap: 0.34rem 0.5rem;
     align-items: center;
     color: var(--text-secondary);
-    font-size: 0.74rem;
+    font-size: 0.75rem;
 }
 
 .buy-page .payments-breakdown-row span {
@@ -2372,7 +2372,7 @@ body.buy-modal-open {
     border-radius: 999px;
     background: var(--surface-muted);
     color: var(--text-secondary);
-    font-size: 0.72rem;
+    font-size: 0.75rem;
     font-weight: 840;
 }
 
@@ -2540,7 +2540,7 @@ body.buy-modal-open {
     border: 1px solid var(--border-color);
     background: var(--surface-muted);
     color: var(--text-secondary);
-    font-size: 0.7rem;
+    font-size: 0.75rem;
 }
 
 .buy-page .payments-owner-preview__body h5,
@@ -2609,7 +2609,7 @@ body.buy-modal-open {
 .buy-page .payments-gallery-uploader small,
 .buy-page .payments-image-toolbar span {
     color: var(--text-secondary);
-    font-size: 0.74rem;
+    font-size: 0.75rem;
     line-height: 1.8;
 }
 
@@ -2637,7 +2637,7 @@ body.buy-modal-open {
     place-items: center;
     overflow: hidden;
     color: var(--text-secondary);
-    font-size: 0.72rem;
+    font-size: 0.75rem;
 }
 
 .buy-page .payments-gallery-thumb {
@@ -2648,12 +2648,12 @@ body.buy-modal-open {
     position: absolute;
     inset-block-end: 0.34rem;
     inset-inline-end: 0.34rem;
-    min-height: 30px;
+    min-height: 44px;
     border: 1px solid color-mix(in srgb, var(--danger-color) 30%, var(--border-color));
     border-radius: 8px;
     background: var(--surface-solid);
     color: var(--danger-color);
-    font-size: 0.7rem;
+    font-size: 0.75rem;
     font-weight: 820;
 }
 
@@ -2708,12 +2708,12 @@ body.buy-modal-open {
 .buy-page .payments-discount-row label span,
 .buy-page .payments-discount-empty {
     color: var(--text-secondary);
-    font-size: 0.72rem;
+    font-size: 0.75rem;
     line-height: 1.7;
 }
 
 .buy-page .payments-discount-row__toggle {
-    min-height: 42px;
+    min-height: 44px;
     grid-template-columns: auto auto;
     align-items: center;
     justify-content: center;
@@ -2815,15 +2815,15 @@ body.buy-modal-open {
 .payment-collection-return code {
     min-width: 0;
     color: var(--text-primary);
-    font-size: 0.74rem;
+    font-size: 0.75rem;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 
 .buy-page .forms-copy-mini {
-    width: 2rem;
-    height: 2rem;
+    width: 44px;
+    height: 44px;
     border: 1px solid var(--border-color);
     border-radius: 8px;
     background: var(--surface-solid);
@@ -2863,7 +2863,7 @@ body.buy-modal-open {
 
 .buy-page .buy-gateway-option small {
     color: var(--text-secondary);
-    font-size: 0.72rem;
+    font-size: 0.75rem;
 }
 
 .buy-page .payments-switch {
@@ -2919,7 +2919,7 @@ body.buy-modal-open {
 .payments-buyer-row span,
 .payments-buyer-row small {
     color: var(--text-secondary);
-    font-size: 0.74rem;
+    font-size: 0.75rem;
     line-height: 1.7;
 }
 
@@ -2980,7 +2980,7 @@ body.buy-modal-open {
 .buy-page .payments-detail-row span,
 .buy-order-line span {
     color: var(--text-secondary);
-    font-size: 0.72rem;
+    font-size: 0.75rem;
 }
 
 .buy-page .payments-detail-row strong,
@@ -3008,7 +3008,7 @@ body.buy-modal-open {
     border: 1px solid var(--border-color);
     background: color-mix(in srgb, var(--surface-muted) 78%, transparent);
     color: var(--text-primary);
-    font-size: 0.72rem;
+    font-size: 0.75rem;
     line-height: 1.9;
     direction: ltr;
     text-align: left;
@@ -3392,7 +3392,7 @@ body.buy-page .buy-filter-bar {
 
 body.buy-page .buy-filter-chip,
 body.buy-page .buy-report-btn {
-    min-height: 38px;
+    min-height: 44px;
     border: 0;
     border-block-end: 2px solid transparent;
     border-radius: 0;
@@ -3450,7 +3450,7 @@ body.buy-page .buy-manage-nav {
 
 body.buy-page .buy-manage-nav a,
 body.buy-page .buy-manage-subtabs button {
-    min-height: 40px;
+    min-height: 44px;
     border: 0;
     border-block-end: 2px solid transparent;
     border-radius: 0;
@@ -3639,4 +3639,27 @@ body.buy-page main.buy-shell .buy-item-card {
     body.buy-page main.buy-shell .buy-item-card {
         padding-block: .72rem !important;
     }
+}
+
+/* Messages with an action under them (retry, recheck, empty cart). */
+.buy-empty p,
+.buy-alert p {
+    margin: 0 0 0.6rem;
+}
+
+.buy-empty .buy-primary-btn,
+.buy-empty .buy-secondary-btn,
+.buy-alert .buy-secondary-btn {
+    width: auto;
+    padding-inline: 1.2rem;
+}
+
+.buy-cart-quantity button:disabled {
+    color: var(--text-tertiary);
+    cursor: not-allowed;
+}
+
+.payments-toman-hint {
+    color: var(--text-secondary);
+    font-size: 0.75rem;
 }

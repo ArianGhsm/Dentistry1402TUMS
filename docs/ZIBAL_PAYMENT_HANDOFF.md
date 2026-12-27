@@ -81,3 +81,29 @@ Old messages already delivered before rollout may still contain their original
 button URLs; reopening checkout produces the new URL. Browser extensions or
 nonstandard embedded clients can suppress Referer; this cannot be overridden by
 server-side headers on a different request. No header spoofing is used.
+
+## Verification outcomes
+
+`payments_gateway_verify_payment()` answers one of three things, and only the first two change an order:
+
+- **paid**: `verified: true`, only when the gateway's amount equals the order amount and its `orderId` equals
+  the order token. When verify answers 201 (or 100) without those fields, or gives no usable answer, the state
+  is read from `POST /v1/inquiry` (`result 100`; `status` 1 paid and verified, 2 paid but unverified, 3 cancelled,
+  -1 waiting; `amount`, `orderId`, `refNumber`).
+- **not paid**: `failed` or `canceled`.
+- **unclear** (`inconclusive: true`): the order keeps its status. After a callback it is marked
+  `awaiting_gateway`, and the result pages say not to pay again.
+
+A bot order keeps every trackId it was started with (`startHistory`); a payment on an older launch page still
+settles the order, and no new launch link is issued before the earlier attempts have been asked about.
+
+`api/payments_reconcile_cli.php` asks about unfinished orders of the last three days. Its timer
+(`ops/site-vps/dentistry1402-payment-reconcile.*`) is installed by hand:
+
+```bash
+install -m 0644 ops/site-vps/dentistry1402-payment-reconcile.{service,timer} /etc/systemd/system/
+systemctl daemon-reload && systemctl enable --now dentistry1402-payment-reconcile.timer
+```
+
+`--recheck-unclear` also covers orders of the last 14 days that were closed after an unclear answer.
+Tests: `scripts/test_payment_settlement_http.py`.

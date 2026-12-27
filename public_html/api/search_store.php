@@ -268,6 +268,7 @@ function search_append_cohort_path(string $path, string $cohort): string
 
 function search_collect_exams(string $cohort, string $needle): array
 {
+    dent_exams_use_catalog_index(true); // titles only, no question text
     $catalogKey = dent_exams_resolve_catalog_key($cohort);
     if ($catalogKey === '') {
         return [];

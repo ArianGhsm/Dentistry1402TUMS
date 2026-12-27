@@ -743,7 +743,7 @@
                 body: body,
                 language: $("ct-paste-language-input") ? $("ct-paste-language-input").value : "plain",
                 status: $("ct-paste-status-input") ? $("ct-paste-status-input").value : "active",
-                expiresAt: $("ct-paste-expire-input") ? $("ct-paste-expire-input").value : "",
+                expiresAt: isoDateTime($("ct-paste-expire-input") ? $("ct-paste-expire-input").value : ""),
                 password: $("ct-paste-password-input") ? $("ct-paste-password-input").value : "",
                 clearPassword: $("ct-paste-clear-password-input") && $("ct-paste-clear-password-input").checked ? "1" : "0"
             };
@@ -771,13 +771,25 @@
             if ($("ct-paste-body-input")) $("ct-paste-body-input").value = paste.body || "";
             if ($("ct-paste-language-input")) $("ct-paste-language-input").value = paste.language || "plain";
             if ($("ct-paste-status-input")) $("ct-paste-status-input").value = paste.status || "active";
-            if ($("ct-paste-expire-input")) $("ct-paste-expire-input").value = "";
+            if ($("ct-paste-expire-input")) $("ct-paste-expire-input").value = localDateTimeValue(paste.expiresAt);
             if ($("ct-paste-password-input")) $("ct-paste-password-input").value = "";
             if ($("ct-paste-clear-password-input")) $("ct-paste-clear-password-input").checked = false;
             state.currentPublicUrl = paste.publicUrl || "";
             var copy = $("ct-paste-copy-current");
             if (copy) copy.disabled = !state.currentPublicUrl;
             window.scrollTo({ top: 0, behavior: "smooth" });
+        }
+
+        // <input type="datetime-local"> works in the device's time; the server stores a full timestamp.
+        function localDateTimeValue(value) {
+            var date = new Date(value || "");
+            if (!value || !Number.isFinite(date.getTime())) return "";
+            return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+        }
+
+        function isoDateTime(value) {
+            var date = new Date(value || "");
+            return value && Number.isFinite(date.getTime()) ? date.toISOString() : "";
         }
 
         function selectedIds() {

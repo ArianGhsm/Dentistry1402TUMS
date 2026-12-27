@@ -1,0 +1,12 @@
+[Unit]
+Description=Check unfinished Dentistry1402 payments every five minutes
+
+[Timer]
+OnBootSec=3min
+OnCalendar=*:0/5
+RandomizedDelaySec=30s
+AccuracySec=15s
+Unit=dentistry1402-payment-reconcile.service
+
+[Install]
+WantedBy=timers.target

@@ -7,6 +7,8 @@ require_once __DIR__ . '/exams_store.php';
 require_once __DIR__ . '/payments_store.php';
 require_once __DIR__ . '/exams_modules.php';
 
+dent_exams_use_catalog_index(true);
+
 final class DentExamsApiException extends RuntimeException
 {
     private int $statusCode;
@@ -37,6 +39,11 @@ function dent_exams_api_apply_runtime_exam_override(
     bool $hydrateQuestions = false
 ): array
 {
+    if ($hydrateQuestions && !empty($exam['questionsOmitted'])) {
+        dent_exams_use_catalog_index(false);
+        $exam = dent_exams_exam($catalogKey, $courseSlug, (string) ($exam['slug'] ?? '')) ?? $exam;
+        dent_exams_use_catalog_index(true);
+    }
     if (
         $hydrateQuestions
         && !is_array($exam['questions'] ?? null)
@@ -182,8 +189,34 @@ function dent_exams_api_exam_has_questions(array $exam): bool
     return dent_exams_api_resolve_exam_question_count($exam) > 0;
 }
 
+/** Rows such as «فصول ۱ تا ۵» only lead to another course page; their count is the total of its exams. */
+function dent_exams_api_exam_is_section_link(array $exam): bool
+{
+    static $coursePaths = null;
+    if (is_array($exam['questions'] ?? null) || !empty($exam['questionsOmitted']) || array_key_exists('attemptable', $exam)) {
+        return false;
+    }
+    if ($coursePaths === null) {
+        $coursePaths = [];
+        foreach (dent_exams_catalogs() as $catalog) {
+            foreach (is_array($catalog['courses'] ?? null) ? $catalog['courses'] : [] as $course) {
+                $path = is_array($course) ? trim((string) ($course['path'] ?? ''), '/') : '';
+                if ($path !== '') {
+                    $coursePaths[$path] = true;
+                }
+            }
+        }
+    }
+
+    return isset($coursePaths[trim((string) ($exam['path'] ?? ''), '/')]);
+}
+
 function dent_exams_api_exam_is_attemptable(array $exam): bool
 {
+    if (dent_exams_api_exam_is_section_link($exam)) {
+        return false;
+    }
+
     if (dent_exams_api_exam_has_questions($exam)) {
         return true;
     }
@@ -715,6 +748,21 @@ function dent_exams_api_viewer_key(?array $user): string
     return dent_exams_clean_participant_key((string) ($user['studentNumber'] ?? ($user['student_number'] ?? '')));
 }
 
+/** Names this account's drafts in the browser, so two people on one device never see each other's work. */
+function dent_exams_api_client_key(string $participantKey): string
+{
+    return $participantKey !== '' ? substr(hash('sha256', 'dent-exam-client|' . $participantKey), 0, 16) : '';
+}
+
+/** A save prepared under another sign-in (offline queue, second tab) must not land in this account. */
+function dent_exams_api_require_same_viewer(array $user): void
+{
+    $sentKey = trim((string) ($_POST['viewerKey'] ?? ''));
+    if ($sentKey !== '' && !hash_equals(dent_exams_api_client_key(dent_exams_api_viewer_key($user)), $sentKey)) {
+        dent_error('این پاسخ‌ها با حساب دیگری ثبت شده‌اند. صفحه را دوباره باز کنید.', 409);
+    }
+}
+
 function dent_exams_api_mode_definitions(): array
 {
     return [
@@ -754,6 +802,35 @@ function dent_exams_api_clamp_answers(array $questions, array $answers): array
     return $normalized;
 }
 
+/** A question without text or without an official key keeps its place in the list but is not graded. */
+function dent_exams_api_question_is_gradable(array $question): bool
+{
+    $correctIndex = $question['correctIndex'] ?? null;
+    $optionCount = is_array($question['options'] ?? null) ? count($question['options']) : 0;
+
+    return is_int($correctIndex)
+        && $correctIndex >= 0
+        && $correctIndex < $optionCount
+        && trim((string) ($question['question'] ?? ($question['text'] ?? ''))) !== '';
+}
+
+/**
+ * Until 2026-12 the browser left out question 125 of this exam because its text was empty, so in older answer
+ * sheets everything after it sits one place too early. New sheets carry an attemptId that starts with "a2_".
+ * Only the returned answers are aligned; the stored report is not changed.
+ */
+function dent_exams_api_aligned_report_answers(string $courseSlug, string $examSlug, array $report, int $questionCount): array
+{
+    $answers = is_array($report['answers'] ?? null) ? array_values($report['answers']) : [];
+    if ($courseSlug === 'radiology2-whitepharoah' && $examSlug === '1' && $questionCount === 170
+        && !str_starts_with((string) ($report['attemptId'] ?? ''), 'a2_')
+        && ($answers[169] ?? null) === null) {
+        array_splice($answers, 124, 0, [null]);
+    }
+
+    return array_slice($answers, 0, max(0, $questionCount));
+}
+
 function dent_exams_api_score_answers(array $questions, array $answers): array
 {
     $clampedAnswers = dent_exams_api_clamp_answers($questions, $answers);
@@ -763,12 +840,10 @@ function dent_exams_api_score_answers(array $questions, array $answers): array
     $gradableQuestions = 0;
 
     foreach ($questions as $index => $question) {
-        $optionCount = is_array($question['options'] ?? null) ? count($question['options']) : 0;
-        $correctIndex = $question['correctIndex'] ?? null;
-        $hasResolvedAnswer = is_int($correctIndex) && $correctIndex >= 0 && $correctIndex < $optionCount;
-        if (!$hasResolvedAnswer) {
+        if (!is_array($question) || !dent_exams_api_question_is_gradable($question)) {
             continue;
         }
+        $correctIndex = $question['correctIndex'];
 
         $gradableQuestions++;
         $selectedIndex = $clampedAnswers[$index] ?? null;
@@ -826,11 +901,10 @@ function dent_exams_api_topic_breakdown(array $exam, array $questions, array $an
         if (!is_array($question)) {
             continue;
         }
-        $options = is_array($question['options'] ?? null) ? $question['options'] : [];
-        $correctIndex = $question['correctIndex'] ?? null;
-        if (!is_int($correctIndex) || $correctIndex < 0 || $correctIndex >= count($options)) {
+        if (!dent_exams_api_question_is_gradable($question)) {
             continue;
         }
+        $correctIndex = $question['correctIndex'];
         $label = dent_exams_api_question_topic($question, $exam);
         if (!isset($rows[$label])) {
             $rows[$label] = [
@@ -869,13 +943,11 @@ function dent_exams_api_mistake_indexes(array $questions, array $answers): array
         if (!is_array($question)) {
             continue;
         }
-        $options = is_array($question['options'] ?? null) ? $question['options'] : [];
-        $correctIndex = $question['correctIndex'] ?? null;
         $selected = $answers[$index] ?? null;
-        if (!is_int($correctIndex) || $correctIndex < 0 || $correctIndex >= count($options) || !is_int($selected)) {
+        if (!is_int($selected) || !dent_exams_api_question_is_gradable($question)) {
             continue;
         }
-        if ($selected !== $correctIndex) {
+        if ($selected !== $question['correctIndex']) {
             $indexes[] = (int) $index;
         }
     }
@@ -1029,10 +1101,11 @@ function dent_exams_api_user_average(array $store, string $catalogKey, string $p
         $records = [];
     }
 
+    $catalogPrefix = dent_exams_clean_catalog_key($catalogKey) . ':';
     $percents = [];
     foreach ($records as $examKey => $record) {
-        $cleanExamKey = dent_exams_clean_exam_key((string) $examKey);
-        if ($cleanExamKey === '' || strpos($cleanExamKey, dent_exams_clean_catalog_key($catalogKey) . ':') !== 0) {
+        $cleanExamKey = (string) $examKey;
+        if ($cleanExamKey === '' || strpos($cleanExamKey, $catalogPrefix) !== 0) {
             continue;
         }
 
@@ -1040,8 +1113,7 @@ function dent_exams_api_user_average(array $store, string $catalogKey, string $p
             continue;
         }
 
-        $normalizedRecord = dent_exams_normalize_exam_record($record);
-        $report = $normalizedRecord['reportsByUser'][$cleanParticipant] ?? null;
+        $report = $record['reportsByUser'][$cleanParticipant] ?? null;
         if (!is_array($report)) {
             continue;
         }
@@ -1149,8 +1221,7 @@ function dent_exams_api_user_site_average(array $store, string $participantKey):
             continue;
         }
 
-        $normalizedRecord = dent_exams_normalize_exam_record($record);
-        $report = $normalizedRecord['reportsByUser'][$cleanParticipant] ?? null;
+        $report = $record['reportsByUser'][$cleanParticipant] ?? null;
         if (!is_array($report)) {
             continue;
         }
@@ -1563,18 +1634,24 @@ function dent_exams_api_exam_payload(
     $payload['modes'] = dent_exams_api_mode_definitions();
     $payload['viewerState'] = [
         'canPersist' => $participantKey !== '',
+        'viewerKey' => dent_exams_api_client_key($participantKey),
         'flaggedQuestionIndexes' => $flags,
         'assessmentReport' => ($participantKey !== '' && is_array($report))
             ? array_merge(
                 dent_exams_api_report_summary_payload($store, $catalogKey, $courseSlug, $examSlug, $participantKey, $report),
                 ['answers' => dent_exams_api_clamp_answers(
                     is_array($exam['questions'] ?? null) ? $exam['questions'] : [],
-                    is_array($report['answers'] ?? null) ? $report['answers'] : []
+                    dent_exams_api_aligned_report_answers(
+                        $courseSlug,
+                        $examSlug,
+                        $report,
+                        is_array($exam['questions'] ?? null) ? count($exam['questions']) : 0
+                    )
                 )]
             )
             : null,
         'attemptHistory' => dent_exams_api_attempt_history_payload($attempts),
-        'studyState' => $studyState,
+        'studyState' => dent_exams_study_state_payload($studyState),
     ];
     if (dent_exams_api_is_owner($viewer)) {
         $payload['ownerInsights'] = dent_exams_api_owner_exam_insights_payload(
@@ -1660,32 +1737,70 @@ function dent_exams_api_collection_for_setting(array $paymentsStore, array $sett
     return $paymentsStore['collections'][$index];
 }
 
-function dent_exams_api_order_matches_collection(array $order, int $collectionId): bool
+/**
+ * The catalog asks the same questions of the payments store for ~100 courses. One pass groups collection
+ * orders by collection and keeps the few distinct return paths and collection titles.
+ */
+function dent_exams_api_payments_index(array $paymentsStore): array
 {
-    if ($collectionId <= 0) {
-        return false;
+    static $orders = null, $collections = null, $index = null;
+    $currentOrders = is_array($paymentsStore['orders'] ?? null) ? $paymentsStore['orders'] : [];
+    $currentCollections = is_array($paymentsStore['collections'] ?? null) ? $paymentsStore['collections'] : [];
+    // Comparing with the array it was built from is immediate for the same store and safe for a changed one.
+    if ($index !== null && $orders === $currentOrders && $collections === $currentCollections) {
+        return $index;
     }
 
-    $extra = is_array($order['extra_form_data'] ?? null) ? $order['extra_form_data'] : [];
-    return (string) ($extra['_source'] ?? '') === 'collection'
-        && (int) ($extra['collection_id'] ?? 0) === $collectionId;
+    $ordersByCollection = [];
+    $returns = [];
+    foreach ($currentOrders as $order) {
+        $extra = is_array($order) && is_array($order['extra_form_data'] ?? null) ? $order['extra_form_data'] : [];
+        if ((string) ($extra['_source'] ?? '') !== 'collection') {
+            continue;
+        }
+        $collectionId = (int) ($extra['collection_id'] ?? 0);
+        if ($collectionId > 0) {
+            $ordersByCollection[$collectionId][] = $order;
+        }
+
+        $query = parse_url(trim((string) ($extra['_return_path'] ?? '')), PHP_URL_QUERY);
+        if (!is_string($query) || $query === '') {
+            continue;
+        }
+        parse_str($query, $params);
+        $courseSlug = dent_exams_clean_course_slug((string) ($params['course'] ?? ''));
+        $catalogKey = dent_exams_clean_catalog_key((string) ($params['cohort'] ?? ''));
+        if ($courseSlug !== '') {
+            $returns[$courseSlug . '|' . $catalogKey . '|' . $collectionId] = [$courseSlug, $catalogKey, $collectionId];
+        }
+    }
+    foreach ($ordersByCollection as $collectionId => $rows) {
+        usort($rows, static function (array $left, array $right): int {
+            return strcmp((string) ($right['created_at'] ?? ''), (string) ($left['created_at'] ?? ''));
+        });
+        $ordersByCollection[$collectionId] = $rows;
+    }
+
+    $collectionTitles = [];
+    foreach ($currentCollections as $collection) {
+        $titleKey = is_array($collection) ? dent_exams_api_collection_title_key((string) ($collection['title'] ?? '')) : '';
+        if ($titleKey !== '') {
+            $collectionTitles[] = [$titleKey, (int) ($collection['id'] ?? 0)];
+        }
+    }
+
+    $orders = $currentOrders;
+    $collections = $currentCollections;
+    return $index = [
+        'ordersByCollection' => $ordersByCollection,
+        'returns' => array_values($returns),
+        'collectionTitles' => $collectionTitles,
+    ];
 }
 
 function dent_exams_api_collection_orders(array $paymentsStore, int $collectionId): array
 {
-    $orders = [];
-    foreach (($paymentsStore['orders'] ?? []) as $order) {
-        if (!is_array($order) || !dent_exams_api_order_matches_collection($order, $collectionId)) {
-            continue;
-        }
-        $orders[] = $order;
-    }
-
-    usort($orders, static function (array $left, array $right): int {
-        return strcmp((string) ($right['created_at'] ?? ''), (string) ($left['created_at'] ?? ''));
-    });
-
-    return $orders;
+    return dent_exams_api_payments_index($paymentsStore)['ordersByCollection'][$collectionId] ?? [];
 }
 
 function dent_exams_api_user_paid_order(array $paymentsStore, int $collectionId, ?array $user): ?array
@@ -2047,32 +2162,17 @@ function dent_exams_api_setting_with_legacy_collection_ids(
         }
     }
 
-    foreach (is_array($paymentsStore['orders'] ?? null) ? $paymentsStore['orders'] : [] as $order) {
-        if (!is_array($order)) {
-            continue;
+    static $bindingSlugs = [];
+    $paymentsIndex = dent_exams_api_payments_index($paymentsStore);
+    foreach ($paymentsIndex['returns'] as [$returnCourseSlug, $returnCatalogKey, $returnCollectionId]) {
+        $bindingKey = $catalogKey . '|' . $returnCourseSlug;
+        if (!isset($bindingSlugs[$bindingKey])) {
+            $returnCourse = dent_exams_course($catalogKey, $returnCourseSlug);
+            $bindingSlugs[$bindingKey] = is_array($returnCourse)
+                ? dent_exams_api_payment_binding_slug($catalogKey, $returnCourseSlug, $returnCourse)
+                : '';
         }
-
-        $extra = is_array($order['extra_form_data'] ?? null) ? $order['extra_form_data'] : [];
-        if ((string) ($extra['_source'] ?? '') !== 'collection') {
-            continue;
-        }
-
-        $returnPath = trim((string) ($extra['_return_path'] ?? ''));
-        $query = parse_url($returnPath, PHP_URL_QUERY);
-        if (!is_string($query) || $query === '') {
-            continue;
-        }
-
-        $returnParams = [];
-        parse_str($query, $returnParams);
-        $returnCourseSlug = dent_exams_clean_course_slug((string) ($returnParams['course'] ?? ''));
-        $returnCatalogKey = dent_exams_clean_catalog_key((string) ($returnParams['cohort'] ?? ''));
-        $returnCourse = $returnCourseSlug !== ''
-            ? dent_exams_course($catalogKey, $returnCourseSlug)
-            : null;
-        $returnBindingSlug = is_array($returnCourse)
-            ? dent_exams_api_payment_binding_slug($catalogKey, $returnCourseSlug, $returnCourse)
-            : '';
+        $returnBindingSlug = $bindingSlugs[$bindingKey];
         $matchesCourse = isset($courseSlugs[$returnCourseSlug])
             || ($returnBindingSlug !== '' && isset($courseSlugs[$returnBindingSlug]));
         if (
@@ -2083,17 +2183,12 @@ function dent_exams_api_setting_with_legacy_collection_ids(
             continue;
         }
 
-        $rememberCollectionId($extra['collection_id'] ?? 0);
+        $rememberCollectionId($returnCollectionId);
     }
 
-    foreach (is_array($paymentsStore['collections'] ?? null) ? $paymentsStore['collections'] : [] as $collection) {
-        if (!is_array($collection)) {
-            continue;
-        }
-
-        $collectionTitleKey = dent_exams_api_collection_title_key((string) ($collection['title'] ?? ''));
-        if ($collectionTitleKey !== '' && isset($titleKeys[$collectionTitleKey])) {
-            $rememberCollectionId($collection['id'] ?? 0);
+    foreach ($paymentsIndex['collectionTitles'] as [$collectionTitleKey, $collectionId]) {
+        if (isset($titleKeys[$collectionTitleKey])) {
+            $rememberCollectionId($collectionId);
         }
     }
 
@@ -2431,7 +2526,7 @@ function dent_exams_api_course_summary_payload(
                 'path' => $examPath,
                 'href' => $access['hasAccess'] ? $examPath : $paymentPath,
                 'isLocked' => !$access['hasAccess'] && (bool) ($access['isPaidCourse'] ?? false),
-                'modes' => $isAttemptable ? dent_exams_api_mode_definitions() : [],
+                'modes' => $isAttemptable || dent_exams_api_exam_is_section_link($exam) ? dent_exams_api_mode_definitions() : [],
                 'viewerProgress' => $viewerProgress,
             ];
         }
@@ -2777,6 +2872,7 @@ if ($action === 'catalog') {
             'homeActiveCourses' => $homeActiveCourses,
             'courses' => $courses,
         ],
+        'viewerKey' => dent_exams_api_client_key(dent_exams_api_viewer_key($user)),
         'viewer' => $user ? dent_public_user($user) : null,
     ]);
 }
@@ -2871,6 +2967,7 @@ if ($action === 'saveFlags') {
     dent_exams_api_require_method(['POST']);
 
     $user = dent_require_user();
+    dent_exams_api_require_same_viewer($user);
     dent_release_session_lock();
     $courseSlug = dent_exams_clean_course_slug((string) ($_POST['course'] ?? ''));
     $examSlug = dent_exams_clean_exam_slug((string) ($_POST['exam'] ?? ''));
@@ -2939,6 +3036,7 @@ if ($action === 'saveStudyState') {
     dent_exams_api_require_method(['POST']);
 
     $user = dent_require_user();
+    dent_exams_api_require_same_viewer($user);
     dent_release_session_lock();
     $courseSlug = dent_exams_clean_course_slug((string) ($_POST['course'] ?? ''));
     $examSlug = dent_exams_clean_exam_slug((string) ($_POST['exam'] ?? ''));
@@ -3004,7 +3102,7 @@ if ($action === 'saveStudyState') {
 
     dent_json_response([
         'success' => true,
-        'studyState' => $studyState,
+        'studyState' => dent_exams_study_state_payload($studyState),
         'message' => 'یادداشت‌ها و ابزارهای مطالعه ذخیره شد.',
     ]);
 }
@@ -3013,6 +3111,7 @@ if ($action === 'touchExamActivity') {
     dent_exams_api_require_method(['POST']);
 
     $user = dent_require_user();
+    dent_exams_api_require_same_viewer($user);
     dent_release_session_lock();
     $courseSlug = dent_exams_clean_course_slug((string) ($_POST['course'] ?? ''));
     $examSlug = dent_exams_clean_exam_slug((string) ($_POST['exam'] ?? ''));
@@ -3072,6 +3171,7 @@ if ($action === 'submitAssessment') {
     dent_exams_api_require_method(['POST']);
 
     $user = dent_require_user();
+    dent_exams_api_require_same_viewer($user);
     dent_release_session_lock();
     $courseSlug = dent_exams_clean_course_slug((string) ($_POST['course'] ?? ''));
     $examSlug = dent_exams_clean_exam_slug((string) ($_POST['exam'] ?? ''));
@@ -3106,11 +3206,20 @@ if ($action === 'submitAssessment') {
         dent_error('برای این آزمون هنوز سوالی ثبت نشده است.', 422);
     }
 
-    $answers = dent_exams_api_clamp_answers($questions, dent_exams_api_parse_answers_param($_POST['answers'] ?? []));
+    $postedAnswers = dent_exams_api_parse_answers_param($_POST['answers'] ?? []);
+    if (count($postedAnswers) < count($questions)) {
+        // A page opened before the update still sends the shorter sheet.
+        $postedAnswers = dent_exams_api_aligned_report_answers($courseSlug, $examSlug, ['answers' => $postedAnswers], count($questions));
+    }
+    $answers = dent_exams_api_clamp_answers($questions, $postedAnswers);
     $startedAt = dent_exams_normalize_datetime_string((string) ($_POST['startedAt'] ?? dent_iso_now()), dent_iso_now());
     $submittedAt = dent_iso_now();
     $score = dent_exams_api_score_answers($questions, $answers);
     $report = [
+        // The same sheet sent twice (a retry after a lost reply) stays one attempt.
+        'attemptId' => 'a2_' . substr(hash('sha256', implode('|', [
+            dent_exams_api_viewer_key($user), $courseSlug, $examSlug, $startedAt, json_encode($score['answers']),
+        ])), 0, 24),
         'answers' => $score['answers'],
         'totalQuestions' => $score['totalQuestions'],
         'correct' => $score['correct'],
@@ -3165,7 +3274,7 @@ if ($action === 'submitAssessment') {
             [
                 'answers' => dent_exams_api_clamp_answers($questions, is_array($savedReport['answers'] ?? null) ? $savedReport['answers'] : []),
                 'attemptHistory' => dent_exams_api_attempt_history_payload(dent_exams_attempts_for_user($freshStore, $catalogKey, $courseSlug, $examSlug, $participantKey)),
-                'studyState' => dent_exams_study_state_for_user($freshStore, $catalogKey, $courseSlug, $examSlug, $participantKey),
+                'studyState' => dent_exams_study_state_payload(dent_exams_study_state_for_user($freshStore, $catalogKey, $courseSlug, $examSlug, $participantKey)),
             ]
         ),
         'message' => 'کارنامه این آزمون ثبت و ذخیره شد.',
@@ -3176,6 +3285,7 @@ if ($action === 'resetAssessment') {
     dent_exams_api_require_method(['POST']);
 
     $user = dent_require_user();
+    dent_exams_api_require_same_viewer($user);
     dent_release_session_lock();
     $courseSlug = dent_exams_clean_course_slug((string) ($_POST['course'] ?? ''));
     $examSlug = dent_exams_clean_exam_slug((string) ($_POST['exam'] ?? ''));

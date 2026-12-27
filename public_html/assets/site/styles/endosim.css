@@ -52,7 +52,7 @@ body.endosim-page {
     border-radius: 999px;
     background: var(--commerce-accent-soft);
     color: var(--commerce-accent-strong);
-    font-size: 0.72rem;
+    font-size: 0.75rem;
     font-weight: 860;
     white-space: nowrap;
 }
@@ -115,7 +115,7 @@ body.endosim-page {
     border-radius: 999px;
     background: var(--surface-solid);
     color: var(--text-secondary);
-    font-size: 0.66rem;
+    font-size: 0.75rem;
     font-weight: 760;
     line-height: 1.3;
 }
@@ -124,7 +124,7 @@ body.endosim-page {
     width: fit-content;
     max-width: 100%;
     color: var(--text-tertiary);
-    font-size: 0.7rem;
+    font-size: 0.75rem;
     font-weight: 700;
     line-height: 1.7;
 }
@@ -148,9 +148,9 @@ body.endosim-page {
 
 .endo-tools-stepper {
     display: inline-grid;
-    grid-template-columns: 34px minmax(34px, auto) 34px;
+    grid-template-columns: 44px minmax(30px, auto) 44px;
     align-items: center;
-    min-height: 36px;
+    min-height: 44px;
     border: 1px solid var(--border-color-strong);
     border-radius: 8px;
     background: var(--surface-solid);
@@ -158,8 +158,8 @@ body.endosim-page {
 }
 
 .endo-tools-stepper button {
-    width: 34px;
-    height: 36px;
+    width: 44px;
+    height: 44px;
     border: 0;
     background: transparent;
     color: var(--text-primary);
@@ -169,13 +169,18 @@ body.endosim-page {
     cursor: pointer;
 }
 
+.endo-tools-stepper button:disabled {
+    color: var(--text-tertiary);
+    cursor: not-allowed;
+}
+
 .endo-tools-stepper button:active {
     background: var(--commerce-accent-soft);
     color: var(--commerce-accent-strong);
 }
 
 .endo-tools-qty {
-    min-width: 34px;
+    min-width: 30px;
     text-align: center;
     color: var(--text-primary);
     font-size: 0.78rem;
@@ -260,12 +265,11 @@ body.endosim-page {
         display: none;
     }
 
-    .endo-tools-stepper {
-        grid-template-columns: 32px minmax(30px, auto) 32px;
-    }
-
-    .endo-tools-stepper button {
-        width: 32px;
+    /* Price above, stepper below: both stay whole beside the product picture. */
+    .endo-tools-card__purchase {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 0.4rem;
     }
 }
 
