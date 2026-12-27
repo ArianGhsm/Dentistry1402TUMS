@@ -119,11 +119,11 @@ function payments_api_append_order_notification(
         $itemTitle = 'آیتم نامشخص';
     }
     $payerName = (string) ($order['payer_name'] ?? 'کاربر');
-    $amount = number_format(max(0, (int) ($order['amount'] ?? 0)));
+    $amount = number_format(intdiv(max(0, (int) ($order['amount'] ?? 0)), 10));
     $statusLabel = payments_api_status_label((string) ($order['status'] ?? ''));
 
     $body = sprintf(
-        '%s | %s | %s ریال | وضعیت: %s',
+        '%s | %s | %s تومان | وضعیت: %s',
         $itemTitle,
         $payerName,
         $amount,

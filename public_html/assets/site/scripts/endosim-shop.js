@@ -120,10 +120,16 @@
         return entry ? Number(entry.quantity || 0) : 0;
     }
 
+    function maxQuantity(item) {
+        var max = Math.max(1, Math.min(99, Number(item && item.maxQuantityPerOrder) || 99));
+        return item && item.remainingCapacity != null ? Math.min(max, Math.max(0, Number(item.remainingCapacity) || 0)) : max;
+    }
+
     function setQuantity(slug, quantity) {
         var clean = String(slug || "").trim();
         if (!clean) return;
-        var next = Math.max(0, Math.min(99, Number(quantity) || 0));
+        var item = state.items.find(function (row) { return String(row.slug || "") === clean; });
+        var next = Math.max(0, Math.min(maxQuantity(item), Number(quantity) || 0));
         var rows = readCart().filter(function (entry) {
             return entry.slug !== clean;
         });
@@ -198,7 +204,7 @@
             '      <div class="endo-tools-stepper" data-endosim-stepper="' + text(slug) + '">',
             '        <button type="button" data-endosim-dec aria-label="کاهش تعداد">−</button>',
             '        <span class="endo-tools-qty" aria-label="تعداد انتخاب‌شده">' + faNumber(qty) + "</span>",
-            '        <button type="button" data-endosim-inc aria-label="افزایش تعداد">+</button>',
+            '        <button type="button" data-endosim-inc aria-label="افزایش تعداد"' + (qty >= maxQuantity(item) ? " disabled" : "") + '>+</button>',
             "      </div>",
             "    </div>",
             "  </div>",
@@ -238,6 +244,10 @@
         card.classList.toggle("is-selected", qty > 0);
         var qtyNode = card.querySelector(".endo-tools-qty");
         if (qtyNode) qtyNode.textContent = faNumber(qty);
+        var increase = card.querySelector("[data-endosim-inc]");
+        if (increase) {
+            increase.disabled = qty >= maxQuantity(state.items.find(function (row) { return String(row.slug || "") === slug; }));
+        }
         var stateNode = card.querySelector(".buy-status");
         if (stateNode) {
             stateNode.textContent = qty > 0 ? "در سبد" : "قابل سفارش";
@@ -308,6 +318,10 @@
 
             grid.addEventListener("click", function (event) {
                 var stepper = event.target.closest("[data-endosim-stepper]");
+                if (event.target.closest("[data-endosim-retry]")) {
+                    load();
+                    return;
+                }
                 if (!stepper) return;
                 var slug = stepper.getAttribute("data-endosim-stepper") || "";
                 var current = quantityFor(slug);
@@ -373,12 +387,17 @@
 
     function init() {
         bindControls();
+        load();
+    }
+
+    function load() {
+        $("endosim-status").textContent = "در حال بارگذاری…";
         apiGet("listPublicItems").then(function (payload) {
             if (!payload || !payload.success) {
                 $("endosim-status").textContent = "بارگذاری انجام نشد";
-                $("endosim-grid").innerHTML = '<div class="buy-empty endo-tools-empty">' +
+                $("endosim-grid").innerHTML = '<div class="buy-empty endo-tools-empty" role="alert"><p>' +
                     text(payload && payload.error || "دریافت فهرست محصولات انجام نشد.") +
-                    "</div>";
+                    '</p><button class="buy-secondary-btn" type="button" data-endosim-retry="true">تلاش دوباره</button></div>';
                 return;
             }
             state.items = (Array.isArray(payload.items) ? payload.items : []).filter(function (item) {
