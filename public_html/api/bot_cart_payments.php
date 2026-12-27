@@ -376,7 +376,7 @@ function dent_bot_create_cart_payment(array $user, string $platform, string $pla
     $payerKeys = dent_bot_payment_payer_keys($user);
     $payerKey = (string) ($payerKeys[0] ?? '');
     $payerName = dent_clean_text((string) ($user['name'] ?? ''), 120);
-    $payerPhone = payments_normalize_phone((string) ($user['phoneNumber'] ?? ''));
+    $payerPhone = dent_bot_payment_payer_phone((string) ($user['phoneNumber'] ?? ''));
 
     if ($payerKey === '' || $payerName === '') {
         dent_error(
@@ -569,7 +569,7 @@ function dent_bot_create_cart_payment(array $user, string $platform, string $pla
     }
 
     $gatewayAmount = max(0, (int) ($order['amount'] ?? 0));
-    $gatewayPhone = payments_normalize_phone(
+    $gatewayPhone = dent_bot_payment_gateway_mobile(
         (string) (($order['payer_phone'] ?? '') ?: $payerPhone)
     );
     $title = count($checkoutItems) === 1

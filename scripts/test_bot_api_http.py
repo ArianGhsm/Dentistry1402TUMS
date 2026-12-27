@@ -229,6 +229,7 @@ def main() -> int:
         "fullName": "Test Owner",
         "nationalCode": "0013546789",
         "phoneNumber": "+989120000000",
+        "identityMethod": "national_code",
     }, watermark_identity
 
     azad_profile_reaches_phone_validation = request(endpoint, secret, {
@@ -257,6 +258,43 @@ def main() -> int:
     })
     assert legacy_public_alias_reaches_phone_validation["status"] == 422, legacy_public_alias_reaches_phone_validation
     assert "شماره موبایل" in legacy_public_alias_reaches_phone_validation["payload"].get("error", "")
+
+    # A Lebanese 03 number has ten digits starting with 9, like an Iranian mobile.
+    foreign_payload = {
+        "action": "requestOnboardingOtpV1", "platform": "telegram", "platformUserId": "123460",
+        "contractVersion": "bot-onboarding-v1", "phoneNumber": "9613123456", "contactVerified": True,
+        "profile": {
+            "firstName": "Foreign", "lastName": "Student", "major": "دندانپزشکی", "province": "تهران",
+            "institution": "دانشگاه علوم پزشکی تهران", "entryYear": "۱۴۰۲",
+            "entryTerm": "نیمسال اول", "courseType": "بین الملل", "admissionType": "نیمسال اول (بین الملل)",
+            "studentNumber": "40213629999",
+        },
+    }
+    for rejected in (
+        {**foreign_payload, "phoneNumber": "+96170123456", "contactVerified": False},
+        {**foreign_payload, "phoneNumber": "+96170123456", "contactVerified": "true"},
+        {**foreign_payload, "phoneNumber": "+96170123456", "platform": "bale"},
+        {**foreign_payload, "phoneNumber": "+12"},
+    ):
+        response = request(endpoint, secret, rejected)
+        assert response["status"] == 422 and "شماره موبایل" in response["payload"].get("error", ""), response
+    foreign = request(endpoint, secret, foreign_payload)
+    assert foreign["status"] == 200 and foreign["payload"]["complete"] is True, foreign
+    assert foreign["payload"]["otpRequired"] is False and "challengeRef" not in foreign["payload"], foreign
+    assert foreign["payload"]["profile"]["phoneMasked"] == "+96131***56", foreign
+    foreign_account = request(endpoint, secret, {
+        "action": "account", "platform": "telegram", "platformUserId": "123460",
+    })
+    assert foreign_account["payload"]["linked"] is False, foreign_account
+    assert foreign_account["payload"]["onboardingProfile"]["verifiedAt"], foreign_account
+    foreign_payment = {
+        "action": "createBotPayment", "platform": "telegram", "platformUserId": "123460",
+        "contractVersion": "bot-commerce-v2", "offerRef": "bot_offer_foreignpayer01",
+        "title": "Foreign payer offer", "description": "", "amountRials": 300000,
+        "requestId": "integration-foreign-payment-0001",
+    }
+    foreign_order = request(endpoint, secret, foreign_payment)
+    assert foreign_order["status"] == 200 and foreign_order["payload"]["redirectUrl"], foreign_order
 
     invalid_azad_course_type = request(endpoint, secret, {
         "action": "requestOnboardingOtpV1", "platform": "telegram", "platformUserId": "123458",
