@@ -679,11 +679,16 @@
             return "";
         }
 
-        if (!value.startsWith("/") || value.startsWith("//")) {
+        try {
+            // Browsers read "/\\host" as another site, so compare the resolved address.
+            var target = new URL(value, window.location.origin);
+            if (!value.startsWith("/") || target.origin !== window.location.origin) {
+                return "";
+            }
+            return target.pathname + target.search + target.hash;
+        } catch (_error) {
             return "";
         }
-
-        return value;
     }
 
     function showStage(name) {
@@ -2103,7 +2108,18 @@
             botConnectionsList.innerHTML = '<div class="bot-connection-skeleton" aria-label="در حال دریافت وضعیت اتصال"></div><div class="bot-connection-skeleton" aria-hidden="true"></div>';
             return;
         }
-        var connections = botConnectionsState.connections || {};
+        if (!botConnectionsState.connections) {
+            // Unknown is not "not connected": the request failed and the message above explains it.
+            botConnectionsList.innerHTML = '<p class="bot-connection-card__empty">وضعیت اتصال ربات‌ها الان مشخص نیست. «به‌روزرسانی» را بزن.</p>';
+            if (accountRowBotsMeta) {
+                accountRowBotsMeta.textContent = "وضعیت دریافت نشد";
+            }
+            if (botConnectionsRefresh) {
+                botConnectionsRefresh.disabled = false;
+            }
+            return;
+        }
+        var connections = botConnectionsState.connections;
         botConnectionsList.innerHTML = botConnectionCard(connections.telegram, "telegram")
             + botConnectionCard(connections.bale, "bale");
         var connectedCount = [connections.telegram, connections.bale].filter(function (item) {
@@ -5648,6 +5664,10 @@
         }, 520);
     }
 
+    function codeStepSubmitting() {
+        return (loginMode === "signup" && externalSignupSubmitting) || (loginMode === "reset" && passwordResetSubmitting);
+    }
+
     function handleAuthState(detail) {
         if (detail.status === "session-restoring") {
             setBootText("در حال بازیابی نشست...");
@@ -5656,7 +5676,9 @@
         }
 
         if (detail.status === "logging-in") {
-            setFeedback(loginFeedback, "در حال ورود...", "", true);
+            if (!codeStepSubmitting()) {
+                setFeedback(loginFeedback, "در حال ورود...", "", true);
+            }
             showStage("login");
             return;
         }
@@ -5669,11 +5691,13 @@
 
         if (!detail.loggedIn) {
             var preserveOtpLoginAttempt = detail.status === "login-error" && loginMode === "otp" && loginOtpSubmitting;
+            // A wrong code in sign-up or password reset stays on the code step; its form shows the error.
+            var preserveCodeStep = detail.status === "login-error" && codeStepSubmitting();
             currentUser = null;
             applyAccountBranding(null);
             showStage("login");
             openSurface("hub", { replaceHash: true, preserveScroll: true });
-            if (!preserveOtpLoginAttempt) {
+            if (!preserveOtpLoginAttempt && !preserveCodeStep) {
                 resetOtpUi();
             }
             profileDraftAvatarUrl = "";
@@ -5772,13 +5796,15 @@
             if (preserveOtpLoginAttempt) {
                 updateLoginOtpRequestState();
                 updateLoginOtpSubmitState();
-            } else {
+            } else if (!preserveCodeStep) {
                 setFeedback(loginOtpFeedback, "", "");
                 setLoginMode(loginMode);
             }
             setInlineFeedback(profileAvatarFeedback, "", "");
             setProfileBusy(false);
-            if (detail.status === "login-error" || detail.status === "unauthorized") {
+            if (preserveCodeStep) {
+                setFeedback(loginFeedback, "", "");
+            } else if (detail.status === "login-error" || detail.status === "unauthorized") {
                 if (preserveOtpLoginAttempt) {
                     setFeedback(loginOtpFeedback, detail.error || "ورود با کد تایید انجام نشد.", "error");
                     setFeedback(loginFeedback, "", "");
@@ -6519,7 +6545,11 @@
 
     logoutSubmit.addEventListener("click", function () {
         logoutSubmit.disabled = true;
-        window.Dent1402Auth.logout().finally(function () {
+        window.Dent1402Auth.logout().then(function (result) {
+            if (result && result.logoutFailed) {
+                setFeedback(securityFeedback, result.error, "error");
+            }
+        }).finally(function () {
             logoutSubmit.disabled = false;
         });
     });

@@ -101,6 +101,13 @@ $deliveries = ['deliveries' => [
 dent_bot_cleanup_notification_delivery_store($deliveries, $now);
 check(!isset($deliveries['deliveries']['old']['notificationPayload']) && $deliveries['deliveries']['old']['status'] === 'delivered',
     'finished deliveries keep their receipt without the text');
+$receipts = ['deliveries' => [
+    'gone' => array_diff_key($entry('delivered', gmdate('c', $now - 20 * 86400), []), ['notificationPayload' => 1]),
+    'current' => ['notificationId' => 'live'] + array_diff_key($entry('delivered', gmdate('c', $now - 20 * 86400), []), ['notificationPayload' => 1]),
+    'young' => array_diff_key($entry('delivered', $old, []), ['notificationPayload' => 1]),
+]];
+dent_bot_cleanup_notification_delivery_store($receipts, $now, ['live' => true]);
+check(array_keys($receipts['deliveries']) === ['current', 'young'], 'only old receipts of removed messages are dropped');
 foreach (['recent', 'pending', 'seminar'] as $key) {
     check(isset($deliveries['deliveries'][$key]['notificationPayload']), $key . ' delivery keeps its text');
 }

@@ -356,12 +356,20 @@
 
         var path = currentPath();
         var target = prosthesisRedirectTarget(path);
-        var current = path + (window.location.search || "") + (window.location.hash || "");
-        if (!target || target === current) {
+        if (!target || new URLSearchParams(window.location.search || "").get("cohort") === "prosthesis-1402") {
             return false;
         }
 
-        window.location.replace(target + (window.location.hash || ""));
+        // Keep the rest of the address (form id, search text): only the cohort is decided here.
+        var params = new URLSearchParams(window.location.search || "");
+        new URL(target, window.location.origin).searchParams.forEach(function (value, key) {
+            params.set(key, value);
+        });
+        var next = path + "?" + params.toString();
+        if (next === path + (window.location.search || "")) {
+            return false;
+        }
+        window.location.replace(next + (window.location.hash || ""));
         return true;
     }
 
@@ -812,7 +820,13 @@
             headerAccount.busy = true;
             headerAccount.logoutButton.disabled = true;
             headerAccount.logoutButton.querySelector("strong").textContent = "در حال خروج...";
-            auth.logout().then(function () {
+            auth.logout().then(function (result) {
+                if (result && result.logoutFailed) {
+                    headerAccount.busy = false;
+                    headerAccount.logoutButton.disabled = false;
+                    headerAccount.logoutButton.querySelector("strong").textContent = "خروج انجام نشد؛ دوباره بزن";
+                    return;
+                }
                 window.location.href = "/account/";
             }).catch(function () {
                 headerAccount.busy = false;
@@ -2240,12 +2254,13 @@
             /* Notifications are delivered by the bots only (owner, 2026-11-12):
                the site no longer polls, badges or pops them up. */
             Promise.resolve({ success: true, summary: { unreadCount: 0 }, preview: null }),
-            window.fetch("/chat/chat_api.php?action=navSummary", {
+            // Accounts without class chat only got a refusal here on every page.
+            canUseChatState(state) ? window.fetch("/chat/chat_api.php?action=navSummary", {
                 credentials: "same-origin",
                 headers: {
                     Accept: "application/json"
                 }
-            }).then(parseJsonResponse)
+            }).then(parseJsonResponse) : Promise.resolve({ success: true })
         ]).then(function (results) {
             var notificationsPayload = results[0] || {};
             var chatPayload = results[1] || {};

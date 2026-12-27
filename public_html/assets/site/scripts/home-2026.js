@@ -151,6 +151,8 @@
         return faNumber(Math.round(hours / 24)) + " روز پیش";
     }
 
+    var examViewerKey = "";
+
     function readLastExam() {
         try {
             var data = JSON.parse(window.localStorage.getItem(LAST_EXAM_KEY) || "null");
@@ -173,6 +175,11 @@
                 return null;
             }
             var draftKey = String(data.draftKey || "");
+            /* On a shared phone the last exam can belong to another account. */
+            var draftOwner = draftKey.match(/:u-([0-9a-f]+):/);
+            if (draftOwner && draftOwner[1] !== examViewerKey) {
+                return null;
+            }
             var draft = draftKey ? JSON.parse(window.sessionStorage.getItem(draftKey) || window.localStorage.getItem(draftKey) || "null") : null;
             if (!draft || !draft.started) {
                 return null;
@@ -697,6 +704,8 @@
                 return;
             }
             var catalog = payload && payload.catalog ? payload.catalog : null;
+            examViewerKey = String((payload && payload.viewerKey) || "");
+            renderContinueState();
             renderSamples(catalog);
             /* Reference-by-reference shelves are retired from home: courses are
                listed term by term, the way the faculty teaches them. */

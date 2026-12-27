@@ -334,6 +334,7 @@ function dent_bot_cleanup_payment_delivery_store(array &$store, int $now): void
 
 /** Finished deliveries are kept to prevent repeats; only seminar receipts are read again with their text. */
 const DENT_BOT_FINISHED_PAYLOAD_KEEP_SECONDS = 86400;
+const DENT_BOT_ORPHAN_RECEIPT_KEEP_SECONDS = 14 * 86400;
 
 function dent_bot_notification_delivery_needs_payload(array $delivery): bool
 {
@@ -357,7 +358,11 @@ function dent_bot_compact_finished_notification_delivery(array $delivery, int $n
     return $delivery;
 }
 
-function dent_bot_cleanup_notification_delivery_store(array &$store, int $now): void
+/**
+ * A receipt only prevents sending the same message again, so once the message itself is gone from the
+ * notification store it is no longer needed. Pass the current notification ids to drop those receipts.
+ */
+function dent_bot_cleanup_notification_delivery_store(array &$store, int $now, ?array $currentNotificationIds = null): void
 {
     $retentionDays = max(7, min(365, (int) (getenv('DENT_BOT_NOTIFICATION_DELIVERY_RETENTION_DAYS') ?: 90)));
     $terminalBefore = $now - ($retentionDays * 86400);
@@ -369,6 +374,13 @@ function dent_bot_cleanup_notification_delivery_store(array &$store, int $now): 
         $status = (string) ($delivery['status'] ?? '');
         $referenceAt = strtotime((string) (($delivery['deliveredAt'] ?? '') ?: ($delivery['lastAttemptAt'] ?? '')));
         if (in_array($status, ['delivered', 'failed'], true) && $referenceAt !== false && $referenceAt < $terminalBefore) {
+            unset($store['deliveries'][$key]);
+            continue;
+        }
+        if ($currentNotificationIds !== null && !isset($delivery['notificationPayload'])
+            && in_array($status, ['delivered', 'failed'], true)
+            && $referenceAt !== false && $referenceAt < $now - DENT_BOT_ORPHAN_RECEIPT_KEEP_SECONDS
+            && !isset($currentNotificationIds[(string) ($delivery['notificationId'] ?? '')])) {
             unset($store['deliveries'][$key]);
             continue;
         }

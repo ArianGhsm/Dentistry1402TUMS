@@ -836,10 +836,20 @@
         var response = null;
         try {
             response = await request("logout", "POST", {});
-        } finally {
-            applyLoggedOutState(STATUS.LOGGED_OUT, "", response && response.siteSettings);
+        } catch (_error) {
+            response = null;
         }
 
+        if (!serverAnsweredCleanly(response) && keepCachedAuthenticatedState()) {
+            // The session is still open on the server: saying "signed out" here would be false.
+            var failed = snapshot();
+            failed.logoutFailed = true;
+            failed.error = "خروج انجام نشد؛ اتصال اینترنت را بررسی و دوباره تلاش کنید.";
+            window.dispatchEvent(new CustomEvent("dent1402:logout-failed", { detail: failed }));
+            return failed;
+        }
+
+        applyLoggedOutState(STATUS.LOGGED_OUT, "", response && response.siteSettings);
         return snapshot();
     }
 

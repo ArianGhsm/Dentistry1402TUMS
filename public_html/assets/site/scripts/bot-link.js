@@ -20,7 +20,12 @@
     }
 
     async function jsonRequest(url, options) {
-        var response = await fetch(url, Object.assign({ credentials: "same-origin", cache: "no-store" }, options || {}));
+        var response;
+        try {
+            response = await fetch(url, Object.assign({ credentials: "same-origin", cache: "no-store" }, options || {}));
+        } catch (_error) {
+            throw new Error("اتصال اینترنت برقرار نیست. صفحه را دوباره باز کن.");
+        }
         var payload = await response.json().catch(function () { return null; });
         if (!response.ok || !payload || payload.success !== true) {
             throw new Error(payload && payload.error ? payload.error : "درخواست انجام نشد.");

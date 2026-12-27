@@ -9,6 +9,17 @@
         return document.getElementById(id);
     }
 
+    function escapeHtml(value) {
+        return String(value == null ? "" : value).replace(/[&<>"']/g, function (char) {
+            return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char];
+        });
+    }
+
+    function gradeScale(grade) {
+        var max = Number(grade && grade.maxScore);
+        return Number.isFinite(max) && max > 0 ? max : 20;
+    }
+
     function normalizeNumeric(value) {
         var normalized = String(value == null ? "" : value).trim();
         if (!normalized) {
@@ -359,13 +370,17 @@
         var numericGrades = [];
         var rankedCount = 0;
         var best = null;
+        var mixedScales = false;
 
         (result.grades || []).forEach(function (grade) {
             var numeric = normalizeNumeric(grade.value);
             if (numeric !== null) {
-                numericGrades.push(numeric);
-                if (!best || numeric > best.value) {
-                    best = { label: grade.label, value: numeric };
+                // Courses are marked out of different totals: compare and average them on one scale of 20.
+                var scaled = (numeric / gradeScale(grade)) * 20;
+                numericGrades.push(scaled);
+                mixedScales = mixedScales || gradeScale(grade) !== 20;
+                if (!best || scaled > best.scaled) {
+                    best = { label: grade.label, value: numeric, scaled: scaled, max: gradeScale(grade) };
                 }
             }
         });
@@ -383,12 +398,12 @@
         return [
             {
                 label: "میانگین تو",
-                value: average,
+                value: average === "—" || !mixedScales ? average : average + " از ۲۰",
                 meta: numericGrades.length ? numericGrades.length.toLocaleString("fa-IR") + " نمره ثبت‌شده" : "هنوز نمره‌ای ثبت نشده"
             },
             {
                 label: "بیشترین نمره",
-                value: best ? best.value.toFixed(2) : "—",
+                value: best ? best.value.toFixed(2) + (best.max === 20 ? "" : " از " + best.max.toLocaleString("fa-IR")) : "—",
                 meta: best ? best.label : "فعلاً خالی"
             },
             {
@@ -416,7 +431,7 @@
             line.textContent = "هنوز نمره‌ای ثبت نشده است.";
         } else {
             line.innerHTML = "میانگین تو <b>" + average.value + "</b> در " + average.meta.replace(" نمره ثبت‌شده", " درس") +
-                (best.value !== "—" ? "؛ بهترین نمره <b>" + best.value + "</b> در " + best.meta : "") + ".";
+                (best.value !== "—" ? "؛ بهترین نمره <b>" + best.value + "</b> در " + escapeHtml(best.meta) : "") + ".";
         }
         summaryGrid.appendChild(line);
     }
@@ -489,10 +504,10 @@
             row.className = "grades-row" + (numeric === null ? " grades-row--empty" : "");
             row.innerHTML =
                 '<div class="grades-row__main">' +
-                    '<h4>' + grade.label + "</h4>" +
+                    '<h4>' + escapeHtml(grade.label) + "</h4>" +
                     '<p>' + (meta.length ? meta.join("، ") : "هنوز نمره‌ای برای این درس ثبت نشده است.") + "</p>" +
                 "</div>" +
-                '<div class="grades-row__value">' + ((grade.value === undefined || grade.value === "") ? "—" : grade.value) + "</div>" +
+                '<div class="grades-row__value">' + ((grade.value === undefined || grade.value === "") ? "—" : escapeHtml(grade.value)) + "</div>" +
                 (numeric === null ? "" : gradeTapeHtml(numeric, grade.maxScore, stat ? stat.classAverage : null));
             gradesList.appendChild(row);
         });
@@ -859,8 +874,19 @@
             showDashboardFeedback("کارنامه آماده است.", "success");
         } catch (error) {
             console.error(error);
-            ensureSignedOutState(error.message || "گرفتن نمرات انجام نشد.");
+            showLoadError(error.message || "گرفتن نمرات انجام نشد.");
         }
+    }
+
+    /* A failed request is not a sign-out: keep the page and offer another try. */
+    function showLoadError(message) {
+        if (!currentPayload) {
+            gradesList.innerHTML = "";
+            summaryGrid.innerHTML = "";
+            gradesCountLabel.textContent = "نمره‌ها دریافت نشد.";
+        }
+        setState("ready");
+        showDashboardFeedback(message + " «به‌روزرسانی» را بزن.", "error");
     }
 
     async function refreshGrades() {
@@ -876,12 +902,20 @@
 
     async function logout() {
         logoutBtn.disabled = true;
-        await window.Dent1402Auth.logout();
+        var result = await window.Dent1402Auth.logout();
         logoutBtn.disabled = false;
+        if (result && result.logoutFailed) {
+            showDashboardFeedback(result.error, "error");
+        }
     }
+
+    var stateBeforeRestore = "";
 
     function handleAuthChange(detail) {
         if (detail.status === "session-restoring" || detail.status === "logging-out") {
+            if (currentPayload && !dashboard.hidden) {
+                stateBeforeRestore = flow.dataset.authState;
+            }
             setState("restoring");
             setAuthMessage("در حال بازیابی نشست...", "", true);
             return;
@@ -914,6 +948,9 @@
 
         if (!currentPayload || currentPayload.studentNumber !== currentStudentNumber) {
             loadGrades();
+        } else if (flow.dataset.authState === "restoring") {
+            // The sign-out did not go through: show the same grades again.
+            setState(stateBeforeRestore || "ready");
         }
     }
 

@@ -453,12 +453,18 @@ printf 'previous=%s\ntarget=%s\n' "$previous" "$sha" > "$backup/runtime-pointers
 # the backup. A directory mtime warning alone does not indicate that an
 # archived FILE changed. Never ignore modified/missing files, read errors,
 # partial archives, or warnings from any other storage directory.
+# The bots' one-time request ids are rewritten about every three seconds and expire
+# within minutes; they hold no site data, so the snapshot leaves them out.
 tar_log="$backup/tar-warnings.log"
-if tar -C "$root/shared" -czf "$backup/storage.tar.gz" storage 2>"$tar_log"; then
+if tar -C "$root/shared" \
+  --exclude='storage/integrations/bot_service_nonces.json*' \
+  --exclude='storage/integrations/.generations/bot_service_nonces.json*' \
+  -czf "$backup/storage.tar.gz" storage 2>"$tar_log"; then
   :
 else
   tar_rc=$?
-  benign='tar: storage/integrations: file changed as we read it'
+  benign='tar: storage/integrations: file changed as we read it
+tar: storage/integrations/.generations: file changed as we read it'
   if test "$tar_rc" -ne 1 || test ! -s "$tar_log" ||
     test "$(wc -l < "$tar_log")" -ne "$(grep -Fxc "$benign" "$tar_log" || true)"; then
     cat "$tar_log" >&2
