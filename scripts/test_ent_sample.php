@@ -15,7 +15,7 @@ function ent_assert(bool $ok, string $message): void
 $slug = 'ent-final-sample';
 $sets = [
     'class-group-52' => ['count' => 52, 'unscored' => [], 'answerMetaIndex' => 0],
-    'pardis-prediction' => ['count' => 12, 'unscored' => [], 'answerMetaIndex' => 0],
+    'pardis-prediction' => ['count' => 16, 'unscored' => [], 'answerMetaIndex' => 0],
     'dentistry-95' => ['count' => 27, 'unscored' => [4, 5]],
     'medicine-97' => ['count' => 26, 'unscored' => [1, 5, 21]],
     'online-20' => ['count' => 20, 'unscored' => [14, 20]],
@@ -73,4 +73,4 @@ ent_assert(dent_exams_ent_sample_questions('class-group-52')[18]['correctIndex']
 ent_assert(dent_exams_ent_sample_runtime_exam_payload('other', $slug, 'online-20') === null, 'cohort');
 ent_assert(dent_exams_ent_sample_runtime_exam_payload('shared', 'other', 'online-20') === null, 'course');
 
-echo "PASS: 8 ENT sets, 348 questions, one paid entitlement, term 7.\n";
+echo "PASS: 8 ENT sets, 352 questions, one paid entitlement, term 7.\n";
