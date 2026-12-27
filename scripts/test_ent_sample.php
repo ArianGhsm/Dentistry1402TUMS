@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../public_html/api/exams_store.php';
 require_once __DIR__ . '/../public_html/api/dentistry_curriculum.php';
 require_once __DIR__ . '/../public_html/api/exams_ent_sample_data.php';
+require_once __DIR__ . '/../public_html/api/exams_ent_by_session.php';
 
 function ent_assert(bool $ok, string $message): void
 {

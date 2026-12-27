@@ -1,11 +1,10 @@
 <?php
 declare(strict_types=1);
 
-require_once __DIR__ . '/exams_ent_by_session.php';
-
 function dent_exams_ent_sample_questions(string $examSlug): array
 {
     static $data = null;
+    dent_exams_require_optional_module('exams_ent_by_session.php');
     if ($data === null) {
         dent_exams_require_optional_module('exams_ent_sample_questions.php');
         dent_exams_require_optional_module('exams_ent_medical_practice_questions.php');
@@ -60,6 +59,7 @@ function dent_exams_ent_fa_number(int $number): string
 
 function dent_exams_ent_sample_course(): array
 {
+    dent_exams_require_optional_module('exams_ent_by_session.php');
     $slug = 'ent-final-sample';
     $path = '/exams/' . $slug . '/';
     $title = 'نمونه‌سؤالات پایان‌ترم گوش و حلق و بینی';
