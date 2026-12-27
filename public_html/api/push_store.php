@@ -233,8 +233,8 @@ function push_load_or_create_vapid(): ?array
             return null;
         }
         $details = openssl_pkey_get_details($resource);
-        $x = (string) ($details['ec']['x'] ?? '');
-        $y = (string) ($details['ec']['y'] ?? '');
+        $x = push_p256_coordinate($details, 'x');
+        $y = push_p256_coordinate($details, 'y');
         if (strlen($x) !== 32 || strlen($y) !== 32) {
             return null;
         }
@@ -251,6 +251,13 @@ function push_load_or_create_vapid(): ?array
         @flock($lock, LOCK_UN);
         @fclose($lock);
     }
+}
+
+/** OpenSSL drops leading zero bytes, so about one key in a hundred comes back short; the format needs 32 bytes. */
+function push_p256_coordinate(array|false $details, string $axis): string
+{
+    $value = is_array($details) ? (string) ($details['ec'][$axis] ?? '') : '';
+    return $value === '' ? '' : str_pad($value, 32, "\x00", STR_PAD_LEFT);
 }
 
 function push_public_key(): string
@@ -370,8 +377,8 @@ function push_encrypt_payload(string $payload, string $uaPublicRaw, string $auth
         return null;
     }
     $serverDetails = openssl_pkey_get_details($serverKey);
-    $serverX = (string) ($serverDetails['ec']['x'] ?? '');
-    $serverY = (string) ($serverDetails['ec']['y'] ?? '');
+    $serverX = push_p256_coordinate($serverDetails, 'x');
+    $serverY = push_p256_coordinate($serverDetails, 'y');
     if (strlen($serverX) !== 32 || strlen($serverY) !== 32) {
         return null;
     }

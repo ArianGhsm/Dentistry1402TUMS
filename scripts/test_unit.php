@@ -693,7 +693,7 @@ if (!$cryptoReady) {
             'curve_name' => 'prime256v1',
         ]);
         $uaDetails = openssl_pkey_get_details($uaKey);
-        $uaPublicRaw = "\x04" . $uaDetails['ec']['x'] . $uaDetails['ec']['y'];
+        $uaPublicRaw = "\x04" . push_p256_coordinate($uaDetails, 'x') . push_p256_coordinate($uaDetails, 'y');
         $authSecret = random_bytes(16);
         $message = json_encode(['title' => 'تست', 'body' => 'پیام آزمایشی', 'url' => '/account/#notifications'], JSON_UNESCAPED_UNICODE);
 
