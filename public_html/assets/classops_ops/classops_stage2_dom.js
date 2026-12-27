@@ -718,7 +718,11 @@
             return {role:'owner', surface};
         } catch (error) {
             setHidden(ownerCenter, true);
-            if (error.status === 401 || error.status === 403) setAccess('forbidden', 'این صفحه فقط برای مدیریت سامانه فعال است.');
+            if (error.status === 403) {
+                // A student simply sees their own part of the page; nothing went wrong.
+                setAccess('ready', '');
+                setHidden(access, true);
+            } else if (error.status === 401) setAccess('forbidden', 'برای دیدن امور کلاس وارد حساب کاربری شو.');
             else setAccess('error', 'وضعیت سرویس‌های مدیریتی قابل تأیید نیست؛ کنترل‌های مدیریت فعال نشدند.');
             return {role:'unknown', error};
         }

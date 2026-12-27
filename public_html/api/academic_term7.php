@@ -783,7 +783,7 @@ function dent_term7_event_display_location(array $event): string
     return trim((string) ($event['location'] ?? ''));
 }
 
-function dent_term7_summary_body(array $resolved, string $studentNumber = ''): string
+function dent_term7_summary_body(array $resolved, string $studentNumber = '', string $dayLabel = 'فردا'): string
 {
     $groups = dent_term7_enriched_event_groups($resolved);
     $lines = [];
@@ -881,11 +881,13 @@ function dent_term7_summary_body(array $resolved, string $studentNumber = ''): s
     }
     if ($theory === [] && $morning === [] && $afternoon === []) {
         $lines[] = '';
-        $lines[] = 'برای فردا برنامه ثبت‌شده‌ای ندارید.';
+        $lines[] = 'برای ' . $dayLabel . ' برنامه ثبت‌شده‌ای ندارید.';
     }
-    $lines[] = '';
-    $lines[] = '✅ برای فردا';
-    $lines[] = '• مورد تکمیلی ثبت نشده است.';
+    if ($dayLabel === 'فردا') {
+        $lines[] = '';
+        $lines[] = '✅ برای فردا';
+        $lines[] = '• مورد تکمیلی ثبت نشده است.';
+    }
     return implode("\n", $lines);
 }
 

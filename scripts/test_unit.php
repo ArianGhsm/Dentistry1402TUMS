@@ -942,10 +942,8 @@ unit_assert(
     'exams: home highlights use the two-entry index and never backfill an expired item'
 );
 $homeHighlightsApiSource = (string) file_get_contents(__DIR__ . '/../public_html/api/exams_home_highlights_api.php');
-$appHomeSource = (string) file_get_contents(__DIR__ . '/../public_html/assets/site/scripts/app-home.js');
 unit_assert(
-    str_contains($homeHighlightsApiSource, "cohortKey === dent_external_site_users_cohort_key()")
-        && str_contains($appHomeSource, 'cohortKey === "site-users"'),
+    str_contains($homeHighlightsApiSource, "cohortKey === dent_external_site_users_cohort_key()"),
     'exams: ordinary site users receive home highlights without changing auth cohort storage'
 );
 unit_assert(

@@ -42,14 +42,16 @@ function classops_stage2_digest_record_from_item(array $item,array $viewer,?arra
     ];
 }
 
-function classops_stage2_term7_record_for_date(array $user,DateTimeImmutable $localDate): array
+function classops_stage2_term7_record_for_date(array $user,DateTimeImmutable $localDate,?DateTimeImmutable $today=null): array
 {
     $student=classops_stage2_student_number($user);
     [$jy,$jm,$jd]=notifications_gregorian_to_jalali((int)$localDate->format('Y'),(int)$localDate->format('n'),(int)$localDate->format('j'));
     $jalali=sprintf('%04d/%02d/%02d',$jy,$jm,$jd);
     $assignment=dent_term7_assignment_for_student($student,dent_term7_state_read());
     $resolved=dent_term7_resolve_jalali($jalali,(int)$localDate->format('N'),$assignment);
-    $summary=dent_term7_summary_body($resolved);
+    // The text names the day it describes; only tomorrow's record may say "tomorrow".
+    $offset=$today===null?1:(int)$today->diff($localDate)->format('%r%a');
+    $summary=dent_term7_summary_body($resolved,'',match($offset){0=>'امروز',1=>'فردا',default=>'این روز'});
     return [
         'recordVersion'=>'classops-digest-record-v1',
         'entityRef'=>'term7:'.$localDate->format('Y-m-d').':'.substr(hash('sha256',$student),0,20),
@@ -61,14 +63,15 @@ function classops_stage2_term7_record_for_date(array $user,DateTimeImmutable $lo
     ];
 }
 
-function classops_stage2_term7_records(array $user,string $nowUtc): array
+function classops_stage2_term7_records(array $user,string $nowUtc,?string $windowNowUtc=null): array
 {
     if (dent_user_cohort_key($user)!==DENT_TERM7_COHORT) return [];
     try {
-        $now=(new DateTimeImmutable($nowUtc,new DateTimeZone('UTC')))->setTimezone(new DateTimeZone('Asia/Tehran'))->setTime(0,0,0);
+        $today=(new DateTimeImmutable($nowUtc,new DateTimeZone('UTC')))->setTimezone(new DateTimeZone('Asia/Tehran'))->setTime(0,0,0);
+        $now=(new DateTimeImmutable($windowNowUtc??$nowUtc,new DateTimeZone('UTC')))->setTimezone(new DateTimeZone('Asia/Tehran'))->setTime(0,0,0);
         $records=[];
         // Covers tomorrow plus the next Saturday-Friday window regardless of current weekday.
-        for ($i=1;$i<=14;$i++) $records[]=classops_stage2_term7_record_for_date($user,$now->modify('+'.$i.' days'));
+        for ($i=1;$i<=14;$i++) $records[]=classops_stage2_term7_record_for_date($user,$now->modify('+'.$i.' days'),$today);
         return $records;
     } catch (Throwable $exception) {
         $student=classops_stage2_student_number($user);
@@ -85,7 +88,7 @@ function classops_stage2_term7_records(array $user,string $nowUtc): array
     }
 }
 
-function classops_stage2_digest(array $user,string $kind,?string $nowUtc=null): array
+function classops_stage2_digest(array $user,string $kind,?string $nowUtc=null,?string $windowNowUtc=null): array
 {
     if (!in_array($kind,['tomorrow','weekly'],true)) classops_domain_error('CLASSOPS_DIGEST_KIND_INVALID','نوع خلاصه معتبر نیست.');
     $nowUtc=$nowUtc??gmdate('Y-m-d\TH:i:s\Z');
@@ -109,13 +112,47 @@ function classops_stage2_digest(array $user,string $kind,?string $nowUtc=null): 
         }
         $records[]=classops_stage2_digest_record_from_item($item,$viewer,$taskState,$nowUtc);
     }
-    if (!$owner) $records=array_merge($records,classops_stage2_term7_records($user,$nowUtc));
+    if (!$owner) $records=array_merge($records,classops_stage2_term7_records($user,$nowUtc,$windowNowUtc));
     try {
         return classops_digest_build([
             'contractVersion'=>'classops-digest-v1','digestKind'=>$kind,'viewer'=>$viewer,
-            'window'=>['nowUtc'=>$nowUtc,'timezone'=>'Asia/Tehran'],'budget'=>['maxItems'=>60,'maxEstimatedChars'=>7000],'records'=>$records,
+            'window'=>['nowUtc'=>$windowNowUtc??$nowUtc,'timezone'=>'Asia/Tehran'],'budget'=>['maxItems'=>60,'maxEstimatedChars'=>7000],'records'=>$records,
         ]);
     } catch (DentClassOpsDigestException $exception) {
         classops_domain_error($exception->reasonCode,'خلاصه ClassOps قابل تولید نیست.',422);
     }
+}
+
+/**
+ * Seven days starting today, for the site home. The weekly digest always describes the next
+ * Saturday-to-Friday week, so on its own it hides today and the rest of the current week.
+ */
+function classops_stage2_upcoming(array $user,?string $nowUtc=null): array
+{
+    $nowUtc=$nowUtc??gmdate('Y-m-d\TH:i:s\Z');
+    $tehran=new DateTimeZone('Asia/Tehran');
+    $now=new DateTimeImmutable($nowUtc,new DateTimeZone('UTC'));
+    $today=$now->setTimezone($tehran)->format('Y-m-d');
+    $until=$now->setTimezone($tehran)->modify('+7 days')->format('Y-m-d');
+    $current=classops_stage2_digest($user,'weekly',$nowUtc,$now->modify('-7 days')->format('Y-m-d\TH:i:s\Z'));
+    $next=classops_stage2_digest($user,'weekly',$nowUtc);
+    $dayOf=static function (array $item) use ($tehran): string {
+        $timing=is_array($item['timing']??null)?$item['timing']:[];
+        if (!empty($timing['localDate'])) return (string)$timing['localDate'];
+        $moment=(string)(($timing['startsAtUtc']??'')?:($timing['dueAtUtc']??''));
+        return $moment===''?'':(new DateTimeImmutable($moment,new DateTimeZone('UTC')))->setTimezone($tehran)->format('Y-m-d');
+    };
+    $sections=[];
+    foreach ($current['sections'] as $index=>$section) {
+        $seen=[];$items=[];
+        foreach (array_merge($section['items'],$next['sections'][$index]['items']??[]) as $item) {
+            $ref=(string)($item['entityRef']??'');
+            $day=$dayOf($item);
+            $open=in_array((string)$section['key'],['outstanding_tasks','critical_ack'],true);
+            if (isset($seen[$ref])||(!$open&&$day!==''&&($day<$today||$day>=$until))) continue;
+            $seen[$ref]=true;$items[]=$item;
+        }
+        $sections[]=['key'=>$section['key'],'items'=>$items];
+    }
+    return ['startDate'=>$today,'endDateExclusive'=>$until,'timezone'=>'Asia/Tehran','sections'=>$sections];
 }

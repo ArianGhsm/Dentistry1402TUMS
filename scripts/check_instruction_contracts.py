@@ -243,7 +243,7 @@ def check_shared_nav_contracts(repo_root: Path) -> list[tuple[Path, int, str, st
 def check_home_access_contracts(repo_root: Path) -> list[tuple[Path, int, str, str]]:
     issues: list[tuple[Path, int, str, str]] = []
     home_path = repo_root / "public_html" / "app" / "index.html"
-    home_script_path = repo_root / "public_html" / "assets" / "site" / "scripts" / "app-home.js"
+    home_script_path = repo_root / "public_html" / "assets" / "site" / "scripts" / "home-2026.js"
     home_text = read_text(home_path)
     home_script_text = read_text(home_script_path)
 

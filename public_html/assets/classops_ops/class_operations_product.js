@@ -282,7 +282,7 @@
                 list.innerHTML = items.length ? items.map(studentCard).join("") : '<div class="classops-readable__empty"><strong>فعلاً چیزی برای شما ثبت نشده است.</strong><span>اطلاعیه، تکلیف و تغییرات برنامه در این بخش نمایش داده می‌شوند.</span></div>';
                 return true;
             } catch (error) {
-                if (Number(error && error.status) === 403) return false;
+                if ([401, 403].indexOf(Number(error && error.status)) !== -1) return false;
                 root.hidden = false;
                 state.textContent = "این بخش فعلاً در دسترس نیست. صفحه را تازه کن و دوباره امتحان کن.";
                 list.innerHTML = "";
