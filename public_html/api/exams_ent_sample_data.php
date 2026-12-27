@@ -8,11 +8,14 @@ function dent_exams_ent_sample_questions(string $examSlug): array
         dent_exams_require_optional_module('exams_ent_sample_questions.php');
         dent_exams_require_optional_module('exams_ent_medical_practice_questions.php');
         dent_exams_require_optional_module('exams_ent_pardis_prediction_questions.php');
+        dent_exams_require_optional_module('exams_ent_class_group_questions.php');
         $data = dent_exams_ent_sample_source()
             + dent_exams_ent_medical_practice_source()
-            + dent_exams_ent_pardis_prediction_source();
+            + dent_exams_ent_pardis_prediction_source()
+            + dent_exams_ent_class_group_source();
     }
     $expected = [
+        'class-group-52' => ['count' => 52, 'options' => 4, 'rationales' => 4],
         'pardis-prediction' => ['count' => 12, 'options' => 4, 'rationales' => 4],
         'dentistry-95' => ['count' => 27, 'options' => 4, 'rationales' => 4],
         'medicine-97' => ['count' => 26, 'options' => 4, 'rationales' => 4],
@@ -51,26 +54,49 @@ function dent_exams_ent_sample_course(): array
     $addedAt = '2026-12-25T15:20:00+03:30';
     $practiceAddedAt = '2026-12-25T18:30:00+03:30';
     $pardisAddedAt = '2026-12-27T21:45:00+03:30';
+    $classGroupAddedAt = '2026-12-27T23:00:00+03:30';
 
     return [
         'slug' => $slug,
         'addedAt' => $addedAt,
         'title' => $title,
         'shortTitle' => 'نمونه‌سؤالات گوش و حلق و بینی',
-        'badge' => '۷ مجموعه',
-        'cardDescription' => '۱۲ سؤال پیش‌بینی پردیس، ۷۳ سؤال از سه امتحان قبلی، ۱۸۵ سؤال تطبیق‌داده‌شدهٔ پزشکی در دو آزمون ۵۴ و ۱۳۱ سؤالی و ۲۶ سؤال بدون گزینه برای مرور؛ با پاسخ تشریحی و منابع.',
+        'badge' => '۸ مجموعه',
+        'cardDescription' => '۵۲ سؤال ارسال‌شده در گروه کلاسی، ۱۲ سؤال پیش‌بینی پردیس، ۷۳ سؤال از سه امتحان قبلی، ۱۸۵ سؤال تطبیق‌داده‌شدهٔ پزشکی در دو آزمون ۵۴ و ۱۳۱ سؤالی و ۲۶ سؤال بدون گزینه برای مرور؛ با پاسخ تشریحی و منابع.',
         'heroTitle' => $title,
-        'heroDescription' => 'هفت مجموعه برای آمادگی پایان‌ترم گوش و حلق و بینی: ۱۲ سؤال پیش‌بینی پردیس که از حافظه بازسازی شده، ۲۷ سؤال دندانپزشکی دی ۹۵، ۲۶ سؤال پزشکی شهریور ۹۷، یک آزمون ۲۰ سؤالی، آزمون اصلی ۵۴ سؤالی پزشکی با تطبیق استاد و مبحث، آزمون تمرینی ۱۳۱ سؤالی پزشکی با تطبیق مبحث، و ۲۶ سؤال بدون گزینه برای مرور. منبع جزوه و اختلاف با کلید فایل زیر هر سؤال آمده است. کلید رسمی استاد در دسترس نبود و سؤال‌های مبهم نمره ندارند.',
+        'heroDescription' => 'هشت مجموعه برای آمادگی پایان‌ترم گوش و حلق و بینی: ۵۲ سؤال ارسال‌شده در گروه کلاسی، ۱۲ سؤال پیش‌بینی پردیس که از حافظه بازسازی شده، ۲۷ سؤال دندانپزشکی دی ۹۵، ۲۶ سؤال پزشکی شهریور ۹۷، یک آزمون ۲۰ سؤالی، آزمون اصلی ۵۴ سؤالی پزشکی با تطبیق استاد و مبحث، آزمون تمرینی ۱۳۱ سؤالی پزشکی با تطبیق مبحث، و ۲۶ سؤال بدون گزینه برای مرور. منبع جزوه و اختلاف با کلید فایل زیر هر سؤال آمده است. کلید رسمی استاد در دسترس نبود و سؤال‌های مبهم نمره ندارند.',
         'path' => $path,
         'paymentTitle' => 'دسترسی به نمونه‌سؤالات گوش و حلق و بینی',
-        'paymentDescription' => 'با یک بار پرداخت ۴۵ هزار تومان، هر شش مجموعه برای همین حساب فعال می‌شود.',
-        'paymentSuccessMessage' => 'پرداخت تأیید شد و هر شش مجموعه نمونه‌سؤالات گوش و حلق و بینی برای همین حساب فعال شد.',
+        'paymentDescription' => 'با یک بار پرداخت ۴۵ هزار تومان، هر هشت مجموعه برای همین حساب فعال می‌شود.',
+        'paymentSuccessMessage' => 'پرداخت تأیید شد و هر هشت مجموعه نمونه‌سؤالات گوش و حلق و بینی برای همین حساب فعال شد.',
         'paymentFailureMessage' => 'پرداخت تأیید نشد. وضعیت را دوباره بررسی کنید.',
         'defaultPaymentMode' => 'paid',
         'defaultAmount' => 450000,
         // Raise to refresh the stored payment collection after changing the payment texts above.
-        'paymentGroupVersion' => 1,
+        'paymentGroupVersion' => 2,
         'exams' => [
+            [
+                'slug' => 'class-group-52',
+                'questionCount' => 52,
+                'label' => 'سوالات ارسال شده در گروه کلاسی — ۵۲ سؤال',
+                'title' => 'سوالات ارسال شده در گروه کلاسی — ۵۲ سؤال | گوش و حلق و بینی',
+                'subtitle' => '۵۲ سؤال ارسال‌شده در گروه کلاسی، با پاسخ مستقل، منبع جزوه و تحلیل همهٔ گزینه‌ها.',
+                'description' => '۵۲ سؤال ارسال‌شده در گروه کلاسی، با پاسخ مستقل، منبع جزوه و تحلیل همهٔ گزینه‌ها.',
+                'eyebrow' => 'گوش و حلق و بینی | نمونه‌سؤالات',
+                'ctaLabel' => 'انتخاب حالت و شروع آزمون',
+                'backLabel' => 'بازگشت به نمونه‌سؤالات گوش و حلق و بینی',
+                'siteTitle' => 'ورودی ۱۴۰۲ دندانپزشکی تهران',
+                'siteSubtitle' => 'آزمون‌ها',
+                'siteBadge' => 'گروه کلاسی',
+                'footerText' => 'ورودی ۱۴۰۲ دندانپزشکی تهران',
+                'path' => $path . 'class-group-52/',
+                'backHref' => $path,
+                'autoAdvance' => true,
+                'attemptable' => true,
+                'comingSoon' => false,
+                'countsTowardStats' => true,
+                'addedAt' => $classGroupAddedAt,
+            ],
             [
                 'slug' => 'pardis-prediction',
                 'questionCount' => 12,
