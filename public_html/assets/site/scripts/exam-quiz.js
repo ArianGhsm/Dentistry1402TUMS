@@ -27,35 +27,38 @@
 
     var params = new URLSearchParams(window.location.search);
     var cohortKey = String(params.get("cohort") || "").trim();
-    var storageBase = "dent1402:exam:" + window.location.pathname + ":" + cohortKey;
+    var legacyStorageBase = "dent1402:exam:" + window.location.pathname + ":" + cohortKey;
+    var storageBase = legacyStorageBase + ":" + (exam.viewerState.canPersist ? "u-" + exam.viewerState.viewerKey : "guest");
     var assessmentDraftKey = storageBase + ":assessment";
     var learningDraftKey = storageBase + ":learning";
-    var guestFlagsKey = storageBase + ":flags";
+    var flagsKey = storageBase + ":flags";
     var studyDraftKey = storageBase + ":study";
+    adoptLegacyDrafts();
     var selectedMode = normalizeMode(params.get("mode"));
     if (!canUseAssessmentMode() && (!selectedMode || selectedMode === "assessment")) {
         selectedMode = "learning";
     }
-    var initialFlags = exam.viewerState.canPersist
+    var savedFlags = restoreFlags();
+    var initialFlags = exam.viewerState.canPersist && !savedFlags.pending
         ? exam.viewerState.flaggedQuestionIndexes.slice()
-        : restoreFlagIndexes(guestFlagsKey);
+        : savedFlags.indexes;
     var initialReport = exam.viewerState.assessmentReport;
     var state = {
         feedback: { kind: "", text: "" },
         mode: selectedMode,
         flags: new Set(initialFlags),
-        flagsSync: { saving: false, queued: false, timer: 0 },
+        flagsSync: { saving: false, queued: exam.viewerState.canPersist && savedFlags.pending, timer: 0, retryMs: 0 },
         study: restoreStudyState(studyDraftKey, exam.viewerState.studyState, exam.questions.length),
-        studySync: { saving: false, queued: false, timer: 0 },
+        studySync: { saving: false, queued: false, timer: 0, retryMs: 0 },
         attemptHistory: exam.viewerState.attemptHistory.slice(),
         pendingHighlight: null,
         assessment: restoreAssessmentState(assessmentDraftKey, exam.questions.length, initialReport),
         learning: restoreLearningState(learningDraftKey, exam.questions.length),
         layout: {
-            chooserHintExpanded: false,
             questionMapOpen: false,
             finalReviewOpen: false,
-            mediaViewer: null
+            mediaViewer: null,
+            openPanels: {}
         },
         ownerPanelOpen: false
     };
@@ -98,20 +101,32 @@
             return;
         }
         if (String(entry.meta && entry.meta.course || "") !== String(exam.courseSlug || "")
-            || String(entry.meta && entry.meta.exam || "") !== String(exam.slug || "")) {
+            || String(entry.meta && entry.meta.exam || "") !== String(exam.slug || "")
+            || String(entry.meta && entry.meta.viewerKey || "") !== exam.viewerState.viewerKey) {
             return;
         }
         applyOfflineAssessmentResult(detail.payload || null);
     });
-    window.addEventListener("beforeunload", function () {
-        flushFlagSync();
-        flushStudySync();
+    window.addEventListener("dent1402:offline-queue-failure", function (event) {
+        var detail = event && event.detail ? event.detail : {};
+        if (!detail.dropped || !detail.entry || detail.entry.dedupeKey !== offlineAssessmentDedupeKey()) {
+            return;
+        }
+        setFeedback("error", (detail.payload && detail.payload.error) || "ثبت آفلاین کارنامه انجام نشد. پاسخ‌ها هنوز روی همین دستگاه هستند؛ دوباره ثبت کن.");
+    });
+    /* pagehide and a hidden tab are the last moments iOS reliably gives a page. */
+    window.addEventListener("pagehide", flushBeforeLeaving);
+    document.addEventListener("visibilitychange", function () {
+        if (document.visibilityState === "hidden") {
+            flushBeforeLeaving();
+        }
     });
     window.addEventListener("resize", scheduleLayoutSync);
     window.addEventListener("orientationchange", scheduleLayoutSync);
     window.addEventListener("load", scheduleLayoutSync);
     window.addEventListener("online", function () {
         updateFocusBarStatus();
+        flushFlagSync();
         flushStudySync();
     });
     window.addEventListener("offline", updateFocusBarStatus);
@@ -120,6 +135,7 @@
     render();
 
     window.setTimeout(scheduleLayoutSync, 40);
+    window.setTimeout(flushFlagSync, 120);
     window.setTimeout(flushStudySync, 120);
     window.setTimeout(scheduleLayoutSync, 180);
     window.setTimeout(scheduleLayoutSync, 520);
@@ -159,6 +175,9 @@
         if (existingOwnerPanel) {
             state.ownerPanelOpen = !!existingOwnerPanel.open;
         }
+        appRoot.querySelectorAll("details[data-panel]").forEach(function (panel) {
+            state.layout.openPanels[panel.getAttribute("data-panel")] = panel.open;
+        });
         appRoot.innerHTML = [
             '<div class="background-overlay" aria-hidden="true"></div>',
             '<div class="exam-shell">',
@@ -176,6 +195,15 @@
             renderSessionDialog()
         ].join("");
 
+        appRoot.querySelectorAll("details[data-panel]").forEach(function (panel) {
+            var remembered = state.layout.openPanels[panel.getAttribute("data-panel")];
+            if (typeof remembered === "boolean") {
+                panel.open = remembered;
+            }
+        });
+        appRoot.querySelectorAll("[data-question-text]").forEach(function (node) {
+            paintQuestionHighlights(node, questionHighlights(parseIndex(node.getAttribute("data-question-text"))));
+        });
         syncFocusMode();
         syncTimerInterval();
         scheduleLayoutSync();
@@ -339,23 +367,6 @@
         });
     }
 
-    function renderLaunchHeader(launchMeta) {
-        return [
-            '  <div class="exam-stage-head exam-stage-head--launch">',
-            '    <div class="exam-stage-head__main">',
-            '      <div class="exam-stage-head__topline">',
-            renderBackLinkMarkup(exam.backHref, exam.backLabel),
-            renderHeaderIdentity(),
-            "      </div>",
-            '      <div class="exam-stage-head__copy">',
-            '        <div class="exam-meta-strip">' + launchMeta.join("") + "</div>",
-            "      </div>",
-            "    </div>",
-            state.feedback.text ? '<div class="exam-feedback exam-feedback--' + escapeHtml(state.feedback.kind || "neutral") + '">' + escapeHtml(state.feedback.text) + "</div>" : "",
-            "  </div>"
-        ].join("");
-    }
-
     function headerMetaParts(value) {
         return String(value || "").split("|").map(function (part) {
             return normalizeText(part);
@@ -432,55 +443,6 @@
         }
 
         return '<div class="exam-head-chips">' + chips.join("") + "</div>";
-    }
-
-    function renderLaunchActions() {
-        var currentMode = state.mode;
-        var report = state.assessment.report;
-        var assessmentStats = report ? reportTotals(report) : assessmentDraftTotals();
-        var learningStats = learningTotals();
-
-        if (!currentMode) {
-            return [
-                '  <div class="exam-launch-actions">',
-                '    <button class="exam-btn exam-btn--primary" type="button" disabled>ابتدا حالت آزمون را انتخاب کن</button>',
-                '    <button class="exam-btn exam-btn--ghost" type="button" data-action="toggle-chooser-hint">تفاوت دو حالت</button>',
-                "  </div>"
-            ].join("");
-        }
-
-        if (currentMode === "assessment" && !exam.viewerState.canPersist) {
-            return [
-                '  <div class="exam-launch-actions">',
-                '    <a class="exam-btn exam-btn--primary" href="' + escapeHtml(loginHref()) + '">ورود برای حالت سنجشی</a>',
-                '    <button class="exam-btn exam-btn--ghost" type="button" data-action="set-mode" data-mode="learning">رفتن به حالت آموزشی</button>',
-                "  </div>"
-            ].join("");
-        }
-
-        var primaryLabel = "";
-        if (currentMode === "assessment") {
-            if (report) {
-                primaryLabel = "مشاهده کارنامه سنجشی";
-            } else if (assessmentStats.answered > 0) {
-                primaryLabel = "ادامه آزمون سنجشی";
-            } else {
-                primaryLabel = "شروع آزمون سنجشی";
-            }
-        } else if (exam.essayOnly || exam.learningOnly) {
-            primaryLabel = learningStats.answered > 0 ? "ادامه مرور سوال‌ها" : "شروع مرور سوال‌ها";
-        } else if (learningStats.answered > 0) {
-            primaryLabel = "ادامه آزمون آموزشی";
-        } else {
-            primaryLabel = "شروع آزمون آموزشی";
-        }
-
-        return [
-            '  <div class="exam-launch-actions">',
-            '    <button class="exam-btn exam-btn--primary" type="button" data-action="start-mode"' + (currentMode ? ' data-mode="' + escapeHtml(currentMode) + '"' : "") + ">" + escapeHtml(primaryLabel) + "</button>",
-            canUseAssessmentMode() ? '    <button class="exam-btn exam-btn--ghost" type="button" data-action="toggle-chooser-hint">' + escapeHtml(state.layout.chooserHintExpanded ? "بستن توضیح" : "تفاوت دو حالت") + "</button>" : "",
-            "  </div>"
-        ].join("");
     }
 
     function renderModePill(mode, label, description, ghostWhenEmpty) {
@@ -735,7 +697,7 @@
             '<article class="exam-session-card exam-session-card--question" data-card-state="' + escapeHtml(assessmentDraftState(selectedIndex)) + '">',
             renderQuestionCardHead(questionIndex, assessmentStateLabel(assessmentDraftState(selectedIndex))),
             renderQuestionClinicalContext(question, questionIndex),
-            '  <h3 class="exam-question-text" data-question-text="' + escapeHtml(String(questionIndex)) + '">' + richTextWithHighlights(question.question, questionHighlights(questionIndex)) + "</h3>",
+            '  <h3 class="exam-question-text" data-question-text="' + escapeHtml(String(questionIndex)) + '">' + richTextHtml(question.question) + "</h3>",
             '  <div class="exam-option-grid' + (question.useCompactOptions ? " is-compact" : "") + '" role="radiogroup" aria-label="گزینه‌های سؤال ' + escapeHtml(formatValue(questionIndex + 1)) + '">',
             question.options.map(function (option, optionIndex) {
                 return renderAssessmentOption(questionIndex, optionIndex, option, selectedIndex, question.correctIndex, false);
@@ -762,7 +724,7 @@
             '<article class="exam-session-card exam-session-card--question" data-card-state="' + escapeHtml(stateName) + '">',
             renderQuestionCardHead(questionIndex, assessmentStateLabel(stateName)),
             renderQuestionClinicalContext(question, questionIndex),
-            '  <h3 class="exam-question-text" data-question-text="' + escapeHtml(String(questionIndex)) + '">' + richTextWithHighlights(question.question, questionHighlights(questionIndex)) + "</h3>",
+            '  <h3 class="exam-question-text" data-question-text="' + escapeHtml(String(questionIndex)) + '">' + richTextHtml(question.question) + "</h3>",
             '  <div class="exam-option-grid' + (question.useCompactOptions ? " is-compact" : "") + '" role="radiogroup" aria-label="گزینه‌های سؤال ' + escapeHtml(formatValue(questionIndex + 1)) + '">',
             question.options.map(function (option, optionIndex) {
                 return renderAssessmentOption(questionIndex, optionIndex, option, selectedIndex, question.correctIndex, true);
@@ -793,7 +755,7 @@
             '<article class="exam-session-card exam-session-card--question" data-card-state="' + escapeHtml(learningNavState(questionIndex)) + '">',
             renderQuestionCardHead(questionIndex, revealed ? learningAnswerLabel(question, selectedIndex) : "در انتظار پاسخ"),
             renderQuestionClinicalContext(question, questionIndex),
-            '  <h3 class="exam-question-text" data-question-text="' + escapeHtml(String(questionIndex)) + '">' + richTextWithHighlights(question.question, questionHighlights(questionIndex)) + "</h3>",
+            '  <h3 class="exam-question-text" data-question-text="' + escapeHtml(String(questionIndex)) + '">' + richTextHtml(question.question) + "</h3>",
             question.isEssay ? "" : [
                 '  <div class="exam-option-grid' + (question.useCompactOptions ? " is-compact" : "") + '" role="radiogroup" aria-label="گزینه‌های سؤال ' + escapeHtml(formatValue(questionIndex + 1)) + '">',
                 question.options.map(function (option, optionIndex) {
@@ -867,7 +829,7 @@
         var inMistakeNotebook = isMistakeQuestion(questionIndex);
         var badges = [note ? "یادداشت" : "", highlights.length ? "هایلایت" : "", inMistakeNotebook ? "دفترچه اشتباهات" : ""].filter(Boolean);
         return [
-            '<details class="exam-study-tools">',
+            '<details class="exam-study-tools" data-panel="study">',
             '  <summary class="exam-study-tools__summary">',
             '    <span>ابزار مطالعه</span>',
             '    <span class="exam-study-tools__badges">' + escapeHtml(badges.join(" • ")) + "</span>",
@@ -959,15 +921,15 @@
         })[0] || null;
         return [
             '<section class="exam-report-insights" aria-label="تحلیل تکمیلی کارنامه">',
-            '  <details class="exam-report-insight">',
+            '  <details class="exam-report-insight" data-panel="report-topics">',
             '    <summary><span><strong>تحلیل مبحثی</strong><small>' + escapeHtml(formatValue(topics.length) + " مبحث") + "</small></span><span>مشاهده</span></summary>",
             '    <div class="exam-topic-breakdown">' + (topics.length ? topics.map(renderTopicBreakdownRow).join("") : '<p class="exam-report-insight__empty">برای سؤال‌های این آزمون هنوز برچسب مبحثی جزئی ثبت نشده است.</p>') + "</div>",
             "  </details>",
-            '  <details class="exam-report-insight">',
+            '  <details class="exam-report-insight" data-panel="report-history">',
             '    <summary><span><strong>تاریخچه تلاش‌ها</strong><small>' + escapeHtml(formatValue(history.length) + " تلاش ذخیره‌شده") + "</small></span><span>مشاهده</span></summary>",
             '    <div class="exam-attempt-history">' + (history.length ? history.map(renderAttemptHistoryCard).join("") : '<p class="exam-report-insight__empty">هنوز تلاش قبلی ثبت نشده است.</p>') + "</div>",
             "  </details>",
-            '  <details class="exam-report-insight">',
+            '  <details class="exam-report-insight" data-panel="report-mistakes">',
             '    <summary><span><strong>دفترچه اشتباهات</strong><small>' + escapeHtml(formatValue(mistakeCount) + " سؤال برای مرور") + "</small></span><span>مشاهده</span></summary>",
             '    <div class="exam-mistake-summary"><p>سؤال‌های غلط این تلاش خودکار به دفترچه اضافه می‌شوند و از ابزار هر سؤال هم می‌توانی موارد دلخواه را مدیریت کنی.</p>',
             mistakeCount ? '<button class="exam-btn exam-btn--primary" type="button" data-action="review-mistake-notebook">مرور سؤال‌های دفترچه</button>' : "",
@@ -1050,7 +1012,7 @@
             renderCompactMetric("\u0646\u0634\u0627\u0646", formatValue(state.flags.size), state.flags.size ? "flagged" : "neutral"),
             "    </div>",
             '    <button class="exam-btn exam-btn--primary" type="button" data-action="submit-assessment"' + (state.assessment.submitting || state.assessment.queued ? " disabled" : "") + ">" + escapeHtml(state.assessment.queued ? "\u062f\u0631 \u0635\u0641 \u0622\u0641\u0644\u0627\u06cc\u0646" : (state.assessment.submitting ? "\u062f\u0631 \u062d\u0627\u0644 \u062b\u0628\u062a..." : "\u062b\u0628\u062a \u0633\u0646\u062c\u0634\u06cc")) + "</button>",
-            '    <details class="exam-compact-tools">',
+            '    <details class="exam-compact-tools" data-panel="compact">',
             '      <summary class="exam-compact-tools__summary">\u0627\u0628\u0632\u0627\u0631\u0647\u0627</summary>',
             '      <div class="exam-compact-tools__body">',
             '        <div class="exam-compact-stats">',
@@ -1110,7 +1072,7 @@
             renderCompactMetric("\u062d\u0644", formatValue(stats.answered), stats.answered ? "success" : "neutral"),
             "    </div>",
             canUseAssessmentMode() ? '    <button class="exam-btn exam-btn--primary" type="button" data-action="set-mode" data-mode="assessment">\u0633\u0646\u062c\u0634\u06cc</button>' : "",
-            '    <details class="exam-compact-tools">',
+            '    <details class="exam-compact-tools" data-panel="compact">',
             '      <summary class="exam-compact-tools__summary">\u0627\u0628\u0632\u0627\u0631\u0647\u0627</summary>',
             '      <div class="exam-compact-tools__body">',
             '        <div class="exam-compact-stats">',
@@ -1455,6 +1417,9 @@
 
     function renderQuestionMapDialog() {
         var answered = state.mode === "assessment" ? assessmentDraftTotals().answered : learningTotals().answered;
+        var indexes = state.mode === "learning" && Array.isArray(state.learning.customIndexes)
+            ? state.learning.customIndexes
+            : exam.questions.map(function (_question, index) { return index; });
         return [
             '<div class="exam-dialog-backdrop">',
             '  <section class="exam-session-dialog exam-session-dialog--map" role="dialog" aria-modal="true" aria-labelledby="exam-map-title" data-session-dialog tabindex="-1">',
@@ -1462,15 +1427,13 @@
             '      <div><span class="exam-session-dialog__eyebrow">نمای کلی</span><h2 id="exam-map-title">نقشه سؤال‌ها</h2></div>',
             '      <button class="exam-session-dialog__close" type="button" data-action="close-session-dialog" aria-label="بستن نقشه سؤال‌ها">×</button>',
             "    </header>",
-            '    <p class="exam-session-dialog__copy">' + escapeHtml(formatValue(answered) + " پاسخ از " + formatValue(exam.questions.length) + " سؤال") + "</p>",
+            '    <p class="exam-session-dialog__copy">' + escapeHtml(formatValue(answered) + " پاسخ از " + formatValue(indexes.length) + " سؤال") + "</p>",
             '    <div class="exam-map-legend" aria-label="راهنمای وضعیت سؤال‌ها">',
             '      <span><i class="is-answered"></i>پاسخ‌داده</span>',
             '      <span><i class="is-unanswered"></i>بی‌پاسخ</span>',
             '      <span><i class="is-flagged"></i>نشان‌دار</span>',
             "    </div>",
-            '    <div class="exam-question-map">' + exam.questions.map(function (_question, index) {
-                return renderMapQuestionButton(index);
-            }).join("") + "</div>",
+            '    <div class="exam-question-map">' + indexes.map(renderMapQuestionButton).join("") + "</div>",
             '    <footer class="exam-session-dialog__actions">',
             renderFirstUnansweredDialogButton(),
             '      <button class="exam-btn exam-btn--primary" type="button" data-action="close-session-dialog">ادامه آزمون</button>',
@@ -1558,10 +1521,6 @@
 
     function renderMetaChip(text, kind) {
         return '<span class="exam-meta-chip' + (kind ? " is-" + escapeHtml(kind) : "") + '">' + escapeHtml(text) + "</span>";
-    }
-
-    function renderMiniStat(label, value) {
-        return '<span class="exam-mini-stat"><strong>' + escapeHtml(label) + "</strong><span>" + escapeHtml(value) + "</span></span>";
     }
 
     function renderStatCard(label, value) {
@@ -1692,11 +1651,6 @@
             startMode(normalizeMode(actionNode.getAttribute("data-mode")) || state.mode);
             return;
         }
-        if (action === "toggle-chooser-hint") {
-            state.layout.chooserHintExpanded = !state.layout.chooserHintExpanded;
-            render();
-            return;
-        }
         if (action === "open-question-map") {
             state.layout.questionMapOpen = true;
             state.layout.finalReviewOpen = false;
@@ -1763,12 +1717,7 @@
             return;
         }
         if (action === "review-mistake-notebook") {
-            state.mode = "learning";
-            state.learning.filter = "mistakes";
-            state.learning.started = true;
-            ensureLearningIndex(learningVisibleIndexes());
-            persistLearningState();
-            render();
+            startPractice(state.study.mistakeQuestionIndexes.slice(), "دفترچه اشتباهات");
             return;
         }
         if (action === "review-weak-topic") {
@@ -1780,9 +1729,7 @@
             return;
         }
         if (action === "clear-custom-practice") {
-            state.learning.customIndexes = null;
-            state.learning.customLabel = "";
-            state.learning.filter = "all";
+            endPractice();
             persistLearningState();
             render();
             return;
@@ -2247,6 +2194,7 @@
         state.assessment.currentQuestionIndex = visibleIndexes[nextPosition];
         persistAssessmentState();
         render();
+        scrollToQuestion();
     }
 
     function jumpAssessmentToFirstUnanswered() {
@@ -2255,10 +2203,12 @@
             return;
         }
 
-        state.assessment.filter = "unanswered";
+        // Jump inside the full list; an "unanswered" filter would hide each question the moment it is answered.
+        state.assessment.filter = "all";
         state.assessment.currentQuestionIndex = visibleIndexes[0];
         persistAssessmentState();
         render();
+        scrollToQuestion();
     }
 
     function jumpToAssessmentQuestion(questionIndex) {
@@ -2269,6 +2219,7 @@
         state.assessment.currentQuestionIndex = questionIndex;
         persistAssessmentState();
         render();
+        scrollToQuestion();
     }
 
     function learningVisibleIndexes() {
@@ -2288,12 +2239,59 @@
         return indexes;
     }
 
+    /* A practice session starts unanswered; the full set's progress waits in learning.main until it ends. */
+    function startPractice(indexes, label) {
+        if (!indexes.length) {
+            return;
+        }
+        endPractice();
+        state.learning.main = {
+            answers: state.learning.answers,
+            revealed: state.learning.revealed,
+            currentQuestionIndex: state.learning.currentQuestionIndex,
+            startedAt: state.learning.startedAt
+        };
+        state.learning.answers = createNullArray(exam.questions.length);
+        state.learning.revealed = createFalseArray(exam.questions.length);
+        state.learning.startedAt = new Date().toISOString();
+        state.learning.customIndexes = indexes;
+        state.learning.customLabel = label;
+        state.learning.filter = "all";
+        state.learning.currentQuestionIndex = indexes[0];
+        state.learning.started = true;
+        state.mode = "learning";
+        persistLearningState();
+        syncModeInUrl();
+        render();
+        scrollToQuestion();
+    }
+
+    function endPractice() {
+        var main = state.learning.main;
+        if (main) {
+            // Questions solved for the first time in the practice count for the full set too.
+            state.learning.answers = main.answers.map(function (answer, index) {
+                return answer === null && !main.revealed[index] ? state.learning.answers[index] : answer;
+            });
+            state.learning.revealed = main.revealed.map(function (revealed, index) {
+                return revealed || state.learning.revealed[index];
+            });
+            state.learning.currentQuestionIndex = main.currentQuestionIndex;
+            state.learning.startedAt = main.startedAt;
+        }
+        state.learning.main = null;
+        state.learning.customIndexes = null;
+        state.learning.customLabel = "";
+        state.learning.filter = "all";
+    }
+
     function buildCustomPractice() {
         var topic = readBuilderValue("custom-topic", "all");
         var difficulty = readBuilderValue("custom-difficulty", "all");
         var status = readBuilderValue("custom-status", "all");
         var countNode = document.getElementById("custom-count");
         var count = Math.max(1, Math.min(exam.questions.length, parseInt(countNode && countNode.value || "20", 10) || 20));
+        var solved = state.learning.main || state.learning;
         var indexes = exam.questions.map(function (_question, index) { return index; }).filter(function (index) {
             var question = exam.questions[index];
             if (topic !== "all" && question.topic !== topic) {
@@ -2308,7 +2306,7 @@
             if (status === "flagged" && !isFlagged(index)) {
                 return false;
             }
-            if (status === "unseen" && (state.learning.answers[index] !== null || state.learning.revealed[index])) {
+            if (status === "unseen" && (solved.answers[index] !== null || solved.revealed[index])) {
                 return false;
             }
             return true;
@@ -2319,34 +2317,16 @@
             return;
         }
         shuffleIndexes(indexes);
-        state.learning.customIndexes = indexes.slice(0, count).sort(function (a, b) { return a - b; });
-        state.learning.customLabel = [topic !== "all" ? topic : "", difficulty !== "all" ? difficulty : "", status !== "all" ? builderStatusLabel(status) : ""].filter(Boolean).join(" • ") || "تمرین شخصی";
-        state.learning.filter = "all";
-        state.learning.currentQuestionIndex = state.learning.customIndexes[0];
-        state.learning.started = true;
-        state.mode = "learning";
-        state.feedback = { kind: "success", text: "جلسه تمرینی با " + formatValue(state.learning.customIndexes.length) + " سؤال ساخته شد." };
-        persistLearningState();
-        syncModeInUrl();
-        render();
+        indexes = indexes.slice(0, count).sort(function (a, b) { return a - b; });
+        state.feedback = { kind: "success", text: "جلسه تمرینی با " + formatValue(indexes.length) + " سؤال ساخته شد." };
+        startPractice(indexes, [topic !== "all" ? topic : "", difficulty !== "all" ? difficulty : "", status !== "all" ? builderStatusLabel(status) : ""].filter(Boolean).join(" • ") || "تمرین شخصی");
     }
 
     function startWeakTopicReview(topic) {
         var indexes = exam.questions.map(function (_question, index) { return index; }).filter(function (index) {
             return exam.questions[index].topic === topic;
         });
-        if (!indexes.length) {
-            return;
-        }
-        state.learning.customIndexes = indexes;
-        state.learning.customLabel = "مرور مبحث: " + topic;
-        state.learning.filter = "all";
-        state.learning.currentQuestionIndex = indexes[0];
-        state.learning.started = true;
-        state.mode = "learning";
-        persistLearningState();
-        syncModeInUrl();
-        render();
+        startPractice(indexes, "مرور مبحث: " + topic);
     }
 
     function readBuilderValue(id, fallback) {
@@ -2424,6 +2404,7 @@
         state.learning.currentQuestionIndex = visibleIndexes[nextPosition];
         persistLearningState();
         render();
+        scrollToQuestion();
     }
 
     function jumpToLearningQuestion(questionIndex) {
@@ -2434,6 +2415,7 @@
         state.learning.currentQuestionIndex = questionIndex;
         persistLearningState();
         render();
+        scrollToQuestion();
     }
 
     function jumpLearningToFirstUnanswered() {
@@ -2454,6 +2436,7 @@
         state.learning.filter = "all";
         persistLearningState();
         render();
+        scrollToQuestion();
     }
 
     function isOptionStruck(questionIndex, optionIndex) {
@@ -2598,7 +2581,8 @@
     }
 
     function touchStudyState() {
-        state.study.updatedAt = new Date().toISOString();
+        // Always later than the last known version, also when the device clock is behind the server.
+        state.study.updatedAt = new Date(Math.max(Date.now(), (Date.parse(state.study.updatedAt || "") || 0) + 1)).toISOString();
         persistStudyState();
         if (exam.viewerState.canPersist) {
             scheduleStudySync();
@@ -2625,14 +2609,15 @@
         }, 650);
     }
 
-    function flushStudySync() {
-        if (!exam.viewerState.canPersist || !state.studySync.queued || state.studySync.saving) {
+    function flushStudySync(leaving) {
+        if (!exam.viewerState.canPersist || !state.studySync.queued || (state.studySync.saving && leaving !== true)) {
             return;
         }
         if (typeof navigator !== "undefined" && navigator.onLine === false) {
             updateFocusBarStatus();
             return;
         }
+        var sentVersion = state.study.updatedAt;
         state.studySync.saving = true;
         state.studySync.queued = false;
         updateFocusBarStatus();
@@ -2640,19 +2625,23 @@
             course: exam.courseSlug,
             exam: exam.slug,
             studyState: JSON.stringify(state.study)
-        }).then(function (payload) {
+        }, leaving === true).then(function (payload) {
             if (!payload || !payload.success || !payload.studyState) {
-                throw new Error((payload && payload.error) || "ذخیره ابزارهای مطالعه انجام نشد.");
+                throw payload;
             }
-            state.study = normalizeStudyState(payload.studyState, exam.questions.length);
             state.studySync.saving = false;
-            persistStudyState();
+            state.studySync.retryMs = 0;
+            if (state.study.updatedAt === sentVersion) {
+                state.study = normalizeStudyState(payload.studyState, exam.questions.length);
+                persistStudyState();
+            } else if (!state.studySync.timer) {
+                // Written while the save was on its way: keep it and send it next.
+                scheduleStudySync();
+            }
             updateFocusBarStatus();
-        }).catch(function (error) {
+        }).catch(function (failure) {
             state.studySync.saving = false;
-            state.studySync.queued = true;
-            setFeedback("error", error && error.message ? error.message : "ذخیره ابزارهای مطالعه انجام نشد.");
-            updateFocusBarStatus();
+            retrySync(state.studySync, flushStudySync, failure);
         });
     }
 
@@ -2667,10 +2656,9 @@
             state.flags.add(questionIndex);
         }
 
+        persistFlags(exam.viewerState.canPersist);
         if (exam.viewerState.canPersist) {
             scheduleFlagSync();
-        } else {
-            persistGuestFlags();
         }
         clearFeedback();
         render();
@@ -2688,14 +2676,18 @@
         }, 280);
     }
 
-    function flushFlagSync() {
-        if (!exam.viewerState.canPersist || !state.flagsSync.queued || state.flagsSync.saving) {
+    function flushFlagSync(leaving) {
+        if (!exam.viewerState.canPersist || !state.flagsSync.queued || (state.flagsSync.saving && leaving !== true)) {
+            return;
+        }
+        if (typeof navigator !== "undefined" && navigator.onLine === false) {
+            updateFocusBarStatus();
             return;
         }
 
         state.flagsSync.saving = true;
         state.flagsSync.queued = false;
-        render();
+        updateFocusBarStatus();
 
         apiPost("saveFlags", {
             course: exam.courseSlug,
@@ -2704,23 +2696,57 @@
             flaggedQuestionIndexes: JSON.stringify(Array.from(state.flags).sort(function (left, right) {
                 return left - right;
             }))
-        }).then(function (payload) {
+        }, leaving === true).then(function (payload) {
             if (!payload || !payload.success) {
-                throw new Error((payload && payload.error) || "ذخیره نشان‌دارها انجام نشد.");
+                throw payload;
             }
-
             state.flagsSync.saving = false;
-            render();
-        }).catch(function (error) {
+            state.flagsSync.retryMs = 0;
+            persistFlags(state.flagsSync.queued);
+            if (state.flagsSync.queued && !state.flagsSync.timer) {
+                scheduleFlagSync();
+            }
+            updateFocusBarStatus();
+        }).catch(function (failure) {
             state.flagsSync.saving = false;
-            setFeedback("error", error && error.message ? error.message : "ذخیره نشان‌دارها انجام نشد.");
-            render();
+            retrySync(state.flagsSync, flushFlagSync, failure);
         });
     }
 
-    function persistGuestFlags() {
+    /* A failed save is kept on the device and tried again: after 4 s, then up to once a minute.
+       A refusal (signed out, access ended, another account) is not repeated by itself. */
+    function retrySync(sync, flush, failure) {
+        var status = Number(failure && failure.httpStatus) || 0;
+        sync.queued = true;
+        if (status >= 400 && status < 500 && status !== 408 && status !== 429) {
+            setFeedback("error", (failure && failure.error) || "ذخیره روی حساب انجام نشد؛ تغییرها فعلا روی همین دستگاه هستند.");
+            updateFocusBarStatus();
+            return;
+        }
+        sync.retryMs = Math.min(60000, Math.max(4000, sync.retryMs * 2));
+        if (sync.timer) {
+            window.clearTimeout(sync.timer);
+        }
+        sync.timer = window.setTimeout(function () {
+            sync.timer = 0;
+            flush();
+        }, sync.retryMs);
+        updateFocusBarStatus();
+    }
+
+    function flushBeforeLeaving() {
+        if (state.mode === "assessment" && state.assessment.started) {
+            persistAssessmentState();
+        } else if (state.mode === "learning" && state.learning.started) {
+            persistLearningState();
+        }
+        flushFlagSync(true);
+        flushStudySync(true);
+    }
+
+    function persistFlags(pending) {
         try {
-            window.localStorage.setItem(guestFlagsKey, JSON.stringify(Array.from(state.flags)));
+            window.localStorage.setItem(flagsKey, JSON.stringify({ indexes: Array.from(state.flags), pending: !!pending }));
         } catch (_error) {
             return;
         }
@@ -2728,9 +2754,10 @@
 
     function persistAssessmentState() {
         try {
-            window.sessionStorage.setItem(assessmentDraftKey, JSON.stringify({
+            writeDraft(assessmentDraftKey, JSON.stringify({
                 answers: state.assessment.report ? state.assessment.report.answers : state.assessment.answers,
                 startedAt: state.assessment.startedAt,
+                savedAt: new Date().toISOString(),
                 filter: state.assessment.filter,
                 currentQuestionIndex: state.assessment.currentQuestionIndex,
                 started: state.assessment.started
@@ -2741,10 +2768,63 @@
         recordLastExam("assessment", state.assessment);
     }
 
-    /* "Continue exam" pointer for the home page. Only the position, counts,
-       titles and the session draft key are stored; never answers. The home
-       card is shown only while that tab-scoped draft still exists, because
-       restoration reads sessionStorage. */
+    /* Drafts stay on the device until the exam is finished, so closing the tab does not lose the answers.
+       The tab copy keeps the "continue" card of older cached pages working. */
+    function writeDraft(key, value) {
+        try {
+            window.localStorage.setItem(key, value);
+        } catch (_error) {
+            /* full or blocked storage: the tab copy below still works */
+        }
+        window.sessionStorage.setItem(key, value);
+    }
+
+    function readDraft(key) {
+        var value = null;
+        try {
+            value = window.localStorage.getItem(key);
+        } catch (_error) {
+            value = null;
+        }
+        return JSON.parse(value || window.sessionStorage.getItem(key) || "null");
+    }
+
+    /* Before drafts were kept per account they lived in this tab only: carry an open exam over once. */
+    function adoptLegacyDrafts() {
+        try {
+            [":assessment", ":learning"].forEach(function (suffix) {
+                var old = window.sessionStorage.getItem(legacyStorageBase + suffix);
+                if (old && !window.localStorage.getItem(storageBase + suffix)) {
+                    writeDraft(storageBase + suffix, old);
+                }
+                window.sessionStorage.removeItem(legacyStorageBase + suffix);
+            });
+            if (!exam.viewerState.canPersist) {
+                [":flags", ":study"].forEach(function (suffix) {
+                    var old = window.localStorage.getItem(legacyStorageBase + suffix);
+                    if (old && !window.localStorage.getItem(storageBase + suffix)) {
+                        window.localStorage.setItem(storageBase + suffix, old);
+                    }
+                    window.localStorage.removeItem(legacyStorageBase + suffix);
+                });
+            }
+        } catch (_error) {
+            return;
+        }
+    }
+
+    /* The clock counts time spent in the exam, not the days a draft waited. A timed exam keeps its real start. */
+    function resumedStartedAt(saved, fallback) {
+        var startedAt = normalizeText(saved.startedAt);
+        var spent = Date.parse(saved.savedAt || "") - Date.parse(startedAt || "");
+        if (exam.durationMinutes > 0 || !Number.isFinite(spent) || spent < 0) {
+            return startedAt || fallback;
+        }
+        return new Date(Date.now() - spent).toISOString();
+    }
+
+    /* "Continue exam" pointer for the home and exams pages. Only the position, counts,
+       titles and the draft key are stored; never answers. */
     function recordLastExam(mode, block) {
         if (!block || !block.started) {
             return;
@@ -2778,14 +2858,16 @@
 
     function persistLearningState() {
         try {
-            window.sessionStorage.setItem(learningDraftKey, JSON.stringify({
+            writeDraft(learningDraftKey, JSON.stringify({
                 answers: state.learning.answers,
                 revealed: state.learning.revealed,
                 startedAt: state.learning.startedAt,
+                savedAt: new Date().toISOString(),
                 currentQuestionIndex: state.learning.currentQuestionIndex,
                 filter: state.learning.filter,
                 customIndexes: state.learning.customIndexes,
                 customLabel: state.learning.customLabel,
+                main: state.learning.main,
                 started: state.learning.started
             }));
         } catch (_error) {
@@ -2950,6 +3032,14 @@
         if (!active || !appRoot.contains(active) || !active.getAttribute) {
             return null;
         }
+        if (active.hasAttribute("data-study-note")) {
+            return {
+                note: true,
+                questionIndex: normalizeText(active.getAttribute("data-question-index")),
+                start: active.selectionStart,
+                end: active.selectionEnd
+            };
+        }
         var action = normalizeText(active.getAttribute("data-action"));
         if (!action) {
             return null;
@@ -2964,6 +3054,14 @@
 
     function restoreFocusSnapshot(snapshot) {
         if (!snapshot || state.layout.questionMapOpen || state.layout.finalReviewOpen) {
+            return;
+        }
+        if (snapshot.note) {
+            var note = appRoot.querySelector('[data-study-note][data-question-index="' + snapshot.questionIndex + '"]');
+            if (note) {
+                note.focus({ preventScroll: true });
+                note.setSelectionRange(snapshot.start, snapshot.end);
+            }
             return;
         }
         window.requestAnimationFrame(function () {
@@ -3032,7 +3130,7 @@
         if (typeof navigator !== "undefined" && navigator.onLine === false) {
             return { label: "آفلاین؛ ذخیره روی دستگاه", tone: "warning" };
         }
-        if (state.studySync.queued) {
+        if (state.studySync.queued || state.flagsSync.queued) {
             return { label: "در انتظار همگام‌سازی", tone: "warning" };
         }
         return { label: "ذخیره شد", tone: "saved" };
@@ -3091,6 +3189,25 @@
         state.layout.questionMapOpen = false;
         state.layout.finalReviewOpen = true;
         render();
+    }
+
+    /* A new question starts at its top, also when the previous one was scrolled down to its answer. */
+    function scrollToQuestion() {
+        var card = appRoot.querySelector(".exam-session-card--question");
+        if (!card) {
+            return;
+        }
+        for (var node = card.parentElement; node && node !== document.body; node = node.parentElement) {
+            if (node.scrollTop > 0) {
+                node.scrollTop = 0;
+            }
+        }
+        var bar = appRoot.querySelector(".exam-focus-bar");
+        var visibleTop = bar ? Math.max(0, bar.getBoundingClientRect().bottom) : 0;
+        var top = card.getBoundingClientRect().top;
+        if (top < visibleTop || top > window.innerHeight * 0.6) {
+            window.scrollTo(0, Math.max(0, window.pageYOffset + top - visibleTop - 12));
+        }
     }
 
     function scheduleLayoutSync() {
@@ -3193,21 +3310,6 @@
         setFeedback("", "");
     }
 
-    function modeDefinition(mode) {
-        var items = exam.modes || [];
-        for (var index = 0; index < items.length; index++) {
-            if (items[index].key === mode) {
-                return items[index];
-            }
-        }
-        return {
-            key: mode || "",
-            title: mode === "learning" ? "آزمون آموزشی" : "آزمون سنجشی",
-            tagline: "",
-            description: ""
-        };
-    }
-
     function isFlagged(questionIndex) {
         return state.flags.has(questionIndex);
     }
@@ -3236,8 +3338,8 @@
         });
     }
 
-    function apiPost(action, payload) {
-        var body = new URLSearchParams(withCohort(Object.assign({ action: action }, payload || {})));
+    function apiPost(action, payload, leaving) {
+        var body = new URLSearchParams(withCohort(Object.assign({ action: action, viewerKey: exam.viewerState.viewerKey }, payload || {})));
         return fetchWithTimeout("/api/exams_api.php", {
             method: "POST",
             credentials: "same-origin",
@@ -3245,7 +3347,9 @@
                 "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
                 Accept: "application/json"
             },
-            body: body.toString()
+            body: body.toString(),
+            // Lets a save finish after the page is closed; browsers cap such requests at 64 KB.
+            keepalive: !!leaving && body.toString().length < 60000
         }, 20000).then(parseJson).catch(networkErrorResponse);
     }
 
@@ -3259,7 +3363,7 @@
     }
 
     function offlineAssessmentDedupeKey() {
-        return ["exam-assessment", cohortKey || "main", exam.courseSlug || "", exam.slug || ""].join(":");
+        return ["exam-assessment", cohortKey || "main", exam.courseSlug || "", exam.slug || "", exam.viewerState.viewerKey].join(":");
     }
 
     function syncPendingOfflineAssessment() {
@@ -3287,12 +3391,13 @@
                 "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
                 Accept: "application/json"
             },
-            body: new URLSearchParams(withCohort(Object.assign({ action: "submitAssessment" }, payload || {}))).toString(),
+            body: new URLSearchParams(withCohort(Object.assign({ action: "submitAssessment", viewerKey: exam.viewerState.viewerKey }, payload || {}))).toString(),
             dedupeKey: offlineAssessmentDedupeKey(),
             meta: {
                 cohort: cohortKey || "main",
                 course: exam.courseSlug || "",
-                exam: exam.slug || ""
+                exam: exam.slug || "",
+                viewerKey: exam.viewerState.viewerKey
             }
         });
     }
@@ -3368,8 +3473,9 @@
 
     function normalizeExamData(data) {
         var viewerState = isObject(data.viewerState) ? data.viewerState : {};
-        var normalizedQuestions = (Array.isArray(data.questions) ? data.questions : []).map(normalizeQuestion).filter(function (question) {
-            return question.question && (question.isEssay || question.options.length >= 2);
+        var normalizedQuestions = (Array.isArray(data.questions) ? data.questions : []).map(function (item) {
+            // Answers, flags and notes are saved by position, so an incomplete question must keep its place.
+            return normalizeQuestion(isObject(item) ? item : {});
         });
         var report = normalizeReport(viewerState.assessmentReport, normalizedQuestions);
         var essayOnly = normalizedQuestions.length > 0 && normalizedQuestions.every(function (question) {
@@ -3400,6 +3506,7 @@
             ownerInsights: normalizeOwnerInsights(data.ownerInsights),
             viewerState: {
                 canPersist: Boolean(viewerState.canPersist),
+                viewerKey: normalizeText(viewerState.viewerKey),
                 flaggedQuestionIndexes: normalizeFlagIndexes(viewerState.flaggedQuestionIndexes, normalizedQuestions.length),
                 assessmentReport: report,
                 attemptHistory: normalizeAttemptHistory(viewerState.attemptHistory, normalizedQuestions.length),
@@ -3456,17 +3563,22 @@
     function normalizeQuestion(item) {
         var rawOptions = Array.isArray(item.options) ? item.options.slice(0, 8) : [];
         var options = rawOptions.map(function (option) {
-            return normalizeText(option);
+            return contentText(option);
         });
         var isEssay = options.length === 0;
         var correctIndex = isEssay ? null : clampCorrectIndex(item.correctIndex, options.length);
 
+        var questionText = stripQuestionNumber(contentText(item.question || item.text || ""));
+        if (!questionText) {
+            correctIndex = null;
+        }
+
         var difficulty = normalizeQuestionDifficulty(item.difficulty || item.level || "");
         return {
-            question: stripQuestionNumber(normalizeText(item.question || item.text || "")),
+            question: questionText || "متن این سؤال در منبع ثبت نشده است.",
             options: options,
             correctIndex: correctIndex,
-            explanation: normalizeText(item.explanation || ""),
+            explanation: contentText(item.explanation || ""),
             topic: normalizeText(item.topic || item.subject || item.category || ""),
             difficultyKey: difficulty.key,
             difficultyLabel: difficulty.label,
@@ -3475,11 +3587,11 @@
             media: normalizeQuestionMedia(item.media || item.images || item.image),
             optionRationales: normalizeOptionRationales(item, options),
             isEssay: isEssay,
-            answerSummary: normalizeText(item.answerSummary || ""),
-            answerDetail: normalizeText(item.answerDetail || ""),
+            answerSummary: contentText(item.answerSummary || ""),
+            answerDetail: contentText(item.answerDetail || ""),
             answerRevealLabel: normalizeText(item.answerRevealLabel || ""),
             answerCardLabel: normalizeText(item.answerCardLabel || ""),
-            reference: normalizeText(item.reference || ""),
+            reference: contentText(item.reference || ""),
             answerMeta: normalizeAnswerMeta(item.answerMeta),
             answerSections: normalizeAnswerSections(item.answerSections || item.explanationSections),
             answerResolved: isEssay ? true : hasResolvedCorrectIndex(correctIndex),
@@ -3565,7 +3677,7 @@
             }
 
             var label = normalizeText(item.label || "");
-            var value = normalizeText(item.value || "");
+            var value = contentText(item.value || "");
             if (!label || !value) {
                 return null;
             }
@@ -3615,23 +3727,23 @@
         var raw = item.optionRationales || item.distractorRationales || item.optionExplanations || [];
         var rationales = options.map(function (_option, index) {
             if (Array.isArray(raw)) {
-                return normalizeText(raw[index] || "");
+                return contentText(raw[index] || "");
             }
             if (isObject(raw)) {
-                return normalizeText(raw[index] || raw[String(index)] || raw[optionLetter(index)] || "");
+                return contentText(raw[index] || raw[String(index)] || raw[optionLetter(index)] || "");
             }
             return "";
         });
         if (rationales.some(Boolean)) {
             return rationales;
         }
-        var explanation = normalizeText(item.explanation || "");
+        var explanation = contentText(item.explanation || "");
         options.forEach(function (_option, index) {
             var letter = optionLetter(index);
             var pattern = new RegExp("(?:رد\\s*(?:گزینه\\s*)?" + letter + "|گزینه\\s*" + letter + ")\\s*[:：\\-]\\s*([\\s\\S]*?)(?=(?:رد\\s*(?:گزینه\\s*)?[الفبپتثجچحخدذرزژسشصضطظعغفقکگلمنوهی]|گزینه\\s*[الفبپتثجچحخدذرزژسشصضطظعغفقکگلمنوهی])\\s*[:：\\-]|$)", "u");
             var match = explanation.match(pattern);
             if (match && match[1]) {
-                rationales[index] = normalizeText(match[1]);
+                rationales[index] = contentText(match[1]);
             }
         });
         return rationales;
@@ -3648,7 +3760,7 @@
             }
 
             var label = normalizeText(item.label || item.title || item.heading);
-            var sectionValue = normalizeText(item.value || item.text || item.body || item.copy);
+            var sectionValue = contentText(item.value || item.text || item.body || item.copy);
             if (!label || !sectionValue) {
                 return null;
             }
@@ -3722,7 +3834,7 @@
             updatedAt: normalizeText(raw.updatedAt) || new Date(0).toISOString()
         };
         ["notesByQuestion", "struckOptionsByQuestion", "highlightsByQuestion"].forEach(function (mapKey) {
-            var source = isObject(raw[mapKey]) ? raw[mapKey] : {};
+            var source = raw[mapKey] && typeof raw[mapKey] === "object" ? raw[mapKey] : {}; // an older reply may hold a list
             Object.keys(source).forEach(function (key) {
                 var index = parseIndex(key);
                 if (index < 0 || index >= limit) {
@@ -3792,7 +3904,7 @@
         };
 
         try {
-            var saved = JSON.parse(window.sessionStorage.getItem(key) || "null");
+            var saved = readDraft(key);
             if (!isObject(saved)) {
                 return empty;
             }
@@ -3800,7 +3912,7 @@
             if (!report) {
                 empty.answers = clampAnswers(Array.isArray(saved.answers) ? saved.answers : empty.answers, exam.questions);
             }
-            empty.startedAt = normalizeText(saved.startedAt) || empty.startedAt;
+            empty.startedAt = resumedStartedAt(saved, empty.startedAt);
             empty.filter = normalizeAssessmentFilter(saved.filter);
             empty.currentQuestionIndex = clampIndex(saved.currentQuestionIndex, totalQuestions);
             empty.started = Boolean(saved.started);
@@ -3820,18 +3932,19 @@
             filter: "all",
             customIndexes: null,
             customLabel: "",
+            main: null,
             started: false
         };
 
         try {
-            var saved = JSON.parse(window.sessionStorage.getItem(key) || "null");
+            var saved = readDraft(key);
             if (!isObject(saved)) {
                 return empty;
             }
 
             empty.answers = clampAnswers(Array.isArray(saved.answers) ? saved.answers : empty.answers, exam.questions);
             empty.revealed = clampRevealed(Array.isArray(saved.revealed) ? saved.revealed : empty.revealed, totalQuestions);
-            empty.startedAt = normalizeText(saved.startedAt) || empty.startedAt;
+            empty.startedAt = resumedStartedAt(saved, empty.startedAt);
             empty.currentQuestionIndex = clampIndex(saved.currentQuestionIndex, totalQuestions);
             empty.filter = normalizeLearningFilter(saved.filter);
             empty.customIndexes = Array.isArray(saved.customIndexes)
@@ -3842,6 +3955,14 @@
                 empty.customIndexes = null;
                 empty.customLabel = "";
             }
+            if (empty.customIndexes && isObject(saved.main)) {
+                empty.main = {
+                    answers: clampAnswers(saved.main.answers, exam.questions),
+                    revealed: clampRevealed(saved.main.revealed, totalQuestions),
+                    currentQuestionIndex: clampIndex(saved.main.currentQuestionIndex, totalQuestions),
+                    startedAt: normalizeText(saved.main.startedAt) || empty.startedAt
+                };
+            }
             empty.started = Boolean(saved.started);
         } catch (_error) {
             return empty;
@@ -3850,11 +3971,15 @@
         return empty;
     }
 
-    function restoreFlagIndexes(key) {
+    function restoreFlags() {
         try {
-            return normalizeFlagIndexes(JSON.parse(window.localStorage.getItem(key) || "[]"), exam.questions.length);
+            var saved = JSON.parse(window.localStorage.getItem(flagsKey) || "null");
+            return {
+                indexes: normalizeFlagIndexes(Array.isArray(saved) ? saved : saved && saved.indexes, exam.questions.length),
+                pending: !!(saved && saved.pending)
+            };
         } catch (_error) {
-            return [];
+            return { indexes: [], pending: false };
         }
     }
 
@@ -3970,25 +4095,34 @@
             .join("");
     }
 
-    function richTextWithHighlights(text, ranges) {
-        var source = String(text || "");
-        var normalizedRanges = mergeHighlightRanges(ranges, source.length);
-        if (!normalizedRanges.length) {
-            return richTextHtml(source);
-        }
-        var parts = [];
-        var cursor = 0;
-        normalizedRanges.forEach(function (range) {
-            if (range.start > cursor) {
-                parts.push(richTextHtml(source.slice(cursor, range.start)));
+    /* Highlight offsets are counted in the text the reader selected (no ** marks or line breaks), so they are
+       painted on the rendered nodes rather than cut out of the source text. */
+    function paintQuestionHighlights(root, ranges) {
+        var merged = mergeHighlightRanges(ranges, root.textContent.length);
+        for (var index = merged.length - 1; index >= 0; index--) {
+            var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+            var position = 0;
+            var pieces = [];
+            while (walker.nextNode()) {
+                var node = walker.currentNode;
+                var from = Math.max(0, merged[index].start - position);
+                var to = Math.min(node.data.length, merged[index].end - position);
+                if (to > from) {
+                    pieces.push({ node: node, from: from, to: to });
+                }
+                position += node.data.length;
             }
-            parts.push('<mark class="exam-question-highlight">' + richTextHtml(source.slice(range.start, range.end)) + "</mark>");
-            cursor = range.end;
-        });
-        if (cursor < source.length) {
-            parts.push(richTextHtml(source.slice(cursor)));
+            pieces.forEach(function (piece) {
+                var target = piece.from > 0 ? piece.node.splitText(piece.from) : piece.node;
+                if (piece.to - piece.from < target.data.length) {
+                    target.splitText(piece.to - piece.from);
+                }
+                var mark = document.createElement("mark");
+                mark.className = "exam-question-highlight";
+                target.parentNode.insertBefore(mark, target);
+                mark.appendChild(target);
+            });
         }
-        return parts.join("");
     }
 
     function shouldUseCompactOptions(options) {
@@ -4006,6 +4140,24 @@
             .replace(/\r\n?/g, "\n")
             .replace(/\u00a0/g, " ")
             .trim();
+    }
+
+    /* Some question banks carry simple HTML; show it as formatting instead of raw tags. */
+    function contentText(value) {
+        return normalizeText(String(value || "")
+            .replace(/\s*<br\s*\/?>\s*/gi, "\n")
+            .replace(/<\/(?:p|div|li|ul|ol|tr|table|h[1-6])>/gi, "\n")
+            .replace(/<li(?:\s[^<>]*)?>/gi, "• ")
+            .replace(/<(strong|b)>\s*([^<>*]*?)\s*<\/\1>/gi, function (_match, _tag, text) {
+                return text ? "**" + text + "**" : "";
+            })
+            .replace(/<\/?(?:p|div|span|ul|ol|tr|td|th|table|tbody|thead|strong|b|em|i|u|h[1-6])(?:\s[^<>]*)?>/gi, "")
+            .replace(/&nbsp;/g, " ")
+            .replace(/&lt;/g, "<")
+            .replace(/&gt;/g, ">")
+            .replace(/&quot;/g, '"')
+            .replace(/&amp;/g, "&")
+            .replace(/\n{3,}/g, "\n\n"));
     }
 
     function stripQuestionNumber(value) {

@@ -297,7 +297,8 @@
     }
 
     function setError(message) {
-        root.innerHTML = '<section class="exam-payment-panel"><p class="exam-payment-panel__copy">' + escapeHtml(message || "بارگذاری انجام نشد.") + "</p></section>";
+        root.innerHTML = '<section class="exam-payment-panel" role="alert"><p class="exam-payment-panel__copy">' + escapeHtml(message || "بارگذاری انجام نشد.")
+            + '</p><button class="exam-payment-btn" type="button" data-exam-payment-retry>تلاش دوباره</button></section>';
     }
 
     function loadCourse() {
@@ -423,6 +424,10 @@
     }
 
     root.addEventListener("click", function (event) {
+        if (event.target && event.target.closest && event.target.closest("[data-exam-payment-retry]")) {
+            boot(state.auth);
+            return;
+        }
         if (event.target && event.target.id === "exam-payment-discount-apply") {
             applyDiscountCode();
             return;

@@ -67,6 +67,8 @@ section "Auth store resilience"
 
 section "Exam content quality"
 "$PHP_BIN" scripts/check_exam_content_quality.php || fail "check_exam_content_quality.php"
+"$PHP_BIN" scripts/test_exam_reliability.php || fail "test_exam_reliability.php"
+"$NODE_BIN" scripts/test_exam_client_text.cjs || fail "test_exam_client_text.cjs"
 "$PHP_BIN" scripts/test_diagnostics3_midterm_practice.php || fail "test_diagnostics3_midterm_practice.php"
 "$PYTHON_BIN" scripts/build_diagnostics3_midterm_sample_data.py --check || fail "build_diagnostics3_midterm_sample_data.py --check"
 "$PHP_BIN" scripts/test_diagnostics3_midterm_payment_and_sample.php || fail "test_diagnostics3_midterm_payment_and_sample.php"
