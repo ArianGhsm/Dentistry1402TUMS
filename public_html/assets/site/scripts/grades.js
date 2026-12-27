@@ -909,8 +909,13 @@
         }
     }
 
+    var stateBeforeRestore = "";
+
     function handleAuthChange(detail) {
         if (detail.status === "session-restoring" || detail.status === "logging-out") {
+            if (currentPayload && !dashboard.hidden) {
+                stateBeforeRestore = flow.dataset.authState;
+            }
             setState("restoring");
             setAuthMessage("در حال بازیابی نشست...", "", true);
             return;
@@ -943,6 +948,9 @@
 
         if (!currentPayload || currentPayload.studentNumber !== currentStudentNumber) {
             loadGrades();
+        } else if (flow.dataset.authState === "restoring") {
+            // The sign-out did not go through: show the same grades again.
+            setState(stateBeforeRestore || "ready");
         }
     }
 

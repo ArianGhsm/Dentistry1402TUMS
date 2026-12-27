@@ -20,4 +20,5 @@ assert(!/\.map\(normalizeQuestion\)\.filter/.test(source), "questions are never 
 assert(source.includes('":u-"') === false && source.includes('"u-" + exam.viewerState.viewerKey'), "drafts are named per account");
 assert(/window\.addEventListener\("pagehide", flushBeforeLeaving\)/.test(source), "a closing page sends its last change");
 assert(!/state\.assessment\.filter = "unanswered";/.test(source), "jumping to an unanswered question keeps the full list");
+assert(source.includes("draft.answers.splice(missing, 0, null)"), "answers saved before question 125 was restored keep their question");
 console.log("Exam client text checks passed.");

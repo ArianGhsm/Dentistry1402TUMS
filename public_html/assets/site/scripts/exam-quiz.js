@@ -2789,13 +2789,43 @@
         return JSON.parse(value || window.sessionStorage.getItem(key) || "null");
     }
 
+    /* The old study draft names no owner. It is this learner's when it repeats something their account already has;
+       otherwise it may be another person's on a shared phone and stays untouched. */
+    function sharesStudyEntry(oldDraft, serverState) {
+        var old = normalizeStudyState(oldDraft, exam.questions.length);
+        return ["notesByQuestion", "struckOptionsByQuestion", "highlightsByQuestion"].some(function (field) {
+            var mine = serverState[field] || {};
+            return Object.keys(old[field] || {}).some(function (index) {
+                return Object.prototype.hasOwnProperty.call(mine, index)
+                    && JSON.stringify(old[field][index]) === JSON.stringify(mine[index]);
+            });
+        });
+    }
+
+    /* One exam showed 169 of its 170 questions: answers saved then sit one place early from question 125 on. */
+    function withRestoredQuestion(draft) {
+        var missing = 124;
+        if (!isObject(draft) || exam.courseSlug !== "radiology2-whitepharoah" || String(exam.slug) !== "1"
+            || exam.questions.length !== 170 || !Array.isArray(draft.answers) || draft.answers.length !== 169) {
+            return draft;
+        }
+        draft.answers.splice(missing, 0, null);
+        if (Array.isArray(draft.revealed) && draft.revealed.length === 169) {
+            draft.revealed.splice(missing, 0, false);
+        }
+        if (Number(draft.currentQuestionIndex) >= missing) {
+            draft.currentQuestionIndex = Number(draft.currentQuestionIndex) + 1;
+        }
+        return draft;
+    }
+
     /* Before drafts were kept per account they lived in this tab only: carry an open exam over once. */
     function adoptLegacyDrafts() {
         try {
             [":assessment", ":learning"].forEach(function (suffix) {
                 var old = window.sessionStorage.getItem(legacyStorageBase + suffix);
                 if (old && !window.localStorage.getItem(storageBase + suffix)) {
-                    writeDraft(storageBase + suffix, old);
+                    writeDraft(storageBase + suffix, JSON.stringify(withRestoredQuestion(JSON.parse(old))));
                 }
                 window.sessionStorage.removeItem(legacyStorageBase + suffix);
             });
@@ -2807,6 +2837,13 @@
                     }
                     window.localStorage.removeItem(legacyStorageBase + suffix);
                 });
+            } else {
+                var oldStudy = window.localStorage.getItem(legacyStorageBase + ":study");
+                if (oldStudy && !window.localStorage.getItem(studyDraftKey)
+                    && sharesStudyEntry(JSON.parse(oldStudy), exam.viewerState.studyState)) {
+                    window.localStorage.setItem(studyDraftKey, oldStudy);
+                    window.localStorage.removeItem(legacyStorageBase + ":study");
+                }
             }
         } catch (_error) {
             return;
