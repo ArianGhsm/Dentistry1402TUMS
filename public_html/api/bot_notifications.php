@@ -236,6 +236,12 @@ function dent_bot_claim_notification_deliveries(string $platform, array $payload
             : [],
         true
     );
+    $currentNotificationIds = array_fill_keys(array_map(
+        static fn(mixed $record): string => is_array($record) ? (string) ($record['id'] ?? '') : '',
+        array_values((array) ($notificationStore['notifications'] ?? []))
+    ), true);
+    // An empty store means "unknown", never "nothing to protect".
+    $currentNotificationIds = count($currentNotificationIds) > 0 && !isset($currentNotificationIds['']) ? $currentNotificationIds : null;
     $now = time();
     dent_bot_delivery_stores_ensure_migrated();
     $identityStore = dent_bot_identity_snapshot_optional() ?? dent_bot_store_default();
@@ -249,9 +255,10 @@ function dent_bot_claim_notification_deliveries(string $platform, array $payload
         $configuredSince,
         $notificationStore,
         $retiredNotificationIds,
+        $currentNotificationIds,
         $now
     ): array {
-        dent_bot_cleanup_notification_delivery_store($store, $now);
+        dent_bot_cleanup_notification_delivery_store($store, $now, $currentNotificationIds);
         foreach (($store['deliveries'] ?? []) as $deliveryKey => $delivery) {
             if (!is_array($delivery)) {
                 continue;
