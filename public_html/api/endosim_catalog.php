@@ -392,6 +392,18 @@ function endo_tools_import_into_store(array &$store): array
             $payload['id'] = (int) ($existing['id'] ?? payments_next_item_id($store));
             $payload['created_at'] = (string) ($existing['created_at'] ?? $now);
             $payload['sold_count'] = max(0, (int) ($existing['sold_count'] ?? 0));
+            // The import refreshes the catalog text and price; what the owner set by hand in the shop stays.
+            foreach ([
+                'status', 'starts_at', 'expires_at', 'capacity', 'max_quantity_per_order',
+                'discount_codes', 'rating_average', 'rating_count', 'reviews',
+            ] as $ownerField) {
+                if (array_key_exists($ownerField, $existing)) {
+                    $payload[$ownerField] = $existing[$ownerField];
+                }
+            }
+            if ((string) $payload['status'] === PAYMENTS_ITEM_STATUS_DELETED) {
+                $payload['status'] = PAYMENTS_ITEM_STATUS_INACTIVE; // Back in the owner's list, not yet for sale.
+            }
             $store['items'][$index] = array_merge($existing, $payload);
             $updated++;
             continue;

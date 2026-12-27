@@ -973,6 +973,13 @@ function payments_api_parse_cart_items_input($raw): array
     return $items;
 }
 
+function payments_api_max_quantity_message(array $item): string
+{
+    return 'از «' . (string) ($item['title'] ?? 'این آیتم') . '» در هر سفارش حداکثر '
+        . strtr((string) payments_item_max_quantity($item), ['0' => '۰', '1' => '۱', '2' => '۲', '3' => '۳', '4' => '۴', '5' => '۵', '6' => '۶', '7' => '۷', '8' => '۸', '9' => '۹'])
+        . ' عدد ثبت می‌شود.';
+}
+
 function payments_api_cart_quote(array $store, array $cartItems, string $discountCode = '', array $extraBySlug = []): array
 {
     if ($cartItems === []) {
@@ -1004,6 +1011,9 @@ function payments_api_cart_quote(array $store, array $cartItems, string $discoun
         $remaining = payments_item_remaining_capacity($item);
         if ($remaining !== null && $quantity > $remaining) {
             throw new PaymentsApiException('تعداد انتخاب‌شده برای «' . (string) ($item['title'] ?? $slug) . '» بیشتر از ظرفیت باقی‌مانده است.', 422);
+        }
+        if ($quantity > payments_item_max_quantity($item)) {
+            throw new PaymentsApiException(payments_api_max_quantity_message($item), 422);
         }
 
         $quote = payments_calculate_item_quote($item, $quantity, $discountCode);
@@ -1247,7 +1257,15 @@ if ($action === 'listPublicItems') {
             continue;
         }
 
-        $items[] = payments_public_item_payload($item);
+        // The list shows cards; these belong to the item page, which loads its own record. The cart needs requiredFields.
+        $items[] = array_diff_key(payments_public_item_payload($item), [
+            'reviews' => true,
+            'successMessage' => true,
+            'failureMessage' => true,
+            'audienceNote' => true,
+            'deliveryNote' => true,
+            'supportNote' => true,
+        ]);
     }
 
     usort($items, static function (array $left, array $right): int {
@@ -1316,6 +1334,9 @@ if ($action === 'quoteOrder') {
     $remaining = payments_item_remaining_capacity($item);
     if ($remaining !== null && $quantity > $remaining) {
         dent_error('تعداد انتخاب‌شده بیشتر از ظرفیت باقی‌مانده است.', 422);
+    }
+    if ($quantity > payments_item_max_quantity($item)) {
+        dent_error(payments_api_max_quantity_message($item), 422);
     }
 
     $quote = payments_calculate_item_quote($item, $quantity, $discountCode);
@@ -2004,6 +2025,9 @@ if ($action === 'createOrder') {
             $remaining = payments_item_remaining_capacity($item);
             if ($remaining !== null && $quantity > $remaining) {
                 throw new PaymentsApiException('تعداد انتخاب‌شده بیشتر از ظرفیت باقی‌مانده است.', 422);
+            }
+            if ($quantity > payments_item_max_quantity($item)) {
+                throw new PaymentsApiException(payments_api_max_quantity_message($item), 422);
             }
 
             $requiredFields = is_array($item['required_fields'] ?? null) ? $item['required_fields'] : [];

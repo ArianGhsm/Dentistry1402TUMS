@@ -1618,10 +1618,15 @@ function payments_item_remaining_capacity(array $item): ?int
     return max(0, $capacity - $soldCount);
 }
 
+/** The most of this item one order can hold; asking for more is refused, never silently cut. */
+function payments_item_max_quantity(array $item): int
+{
+    return max(1, min(99, (int) ($item['max_quantity_per_order'] ?? 1)));
+}
+
 function payments_calculate_item_quote(array $item, int $quantity, string $discountCode = ''): array
 {
-    $maxQuantity = max(1, min(99, (int) ($item['max_quantity_per_order'] ?? 1)));
-    $quantity = max(1, min($maxQuantity, $quantity));
+    $quantity = max(1, min(payments_item_max_quantity($item), $quantity));
     $unitPrice = max(0, (int) ($item['price'] ?? 0));
     $subtotal = $unitPrice * $quantity;
     $normalizedCode = payments_normalize_discount_code_text($discountCode);
