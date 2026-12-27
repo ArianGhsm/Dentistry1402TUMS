@@ -116,7 +116,7 @@ foreach ([
     ['1405/09/02', 11, 'دکتر سرمدی', 'virtual', '', 'مجازی'],
     ['1405/09/09', 12, 'دکتر سرمدی', 'in_person', 'آمفی‌تئاتر ۹۰', 'حضوری'],
     ['1405/09/16', 13, 'دکتر سرمدی', 'in_person', 'آمفی‌تئاتر ۹۰', 'حضوری'],
-    ['1405/10/06', 16, 'دکتر تنباکوچی', 'in_person', 'آمفی‌تئاتر ۹۰', 'حضوری'],
+    ['1405/10/07', 16, 'دکتر تنباکوچی', 'in_person', 'آمفی‌تئاتر ۹۰', 'حضوری'],
 ] as [$date, $sessionNumber, $instructor, $mode, $location, $label]) {
     $resolved = dent_term7_resolve_jalali($date, 1, []);
     $enriched = dent_term7_enriched_event_groups($resolved);
@@ -137,6 +137,16 @@ foreach ([
         $assert(str_contains((string) ($event['sessionDetails'] ?? ''), 'محتوای مجازی'), 'Orthodontics 16 Azar keeps the supplementary virtual-content notice');
     }
 }
+
+// The PDF dates the last orthodontics session on Sunday 6 Dey; the shared
+// schedule rows for Monday 7 Dey must still list it.
+$orthoSunday = array_filter(dent_term7_ordered_schedule_rows(dent_term7_resolve_jalali('1405/10/06', 7, [])),
+    static fn(array $row): bool => str_contains((string) ($row['title'] ?? ''), 'ارتودنسی'));
+$assert($orthoSunday === [], 'Orthodontics session 16 is absent on Sunday 6 Dey');
+$orthoMonday = array_values(array_filter(dent_term7_ordered_schedule_rows(dent_term7_resolve_jalali('1405/10/07', 1, [])),
+    static fn(array $row): bool => str_contains((string) ($row['title'] ?? ''), 'ارتودنسی')));
+$assert(count($orthoMonday) === 1 && ($orthoMonday[0]['instructor'] ?? '') === 'دکتر تنباکوچی'
+    && ($orthoMonday[0]['start'] ?? '') === '12:40', 'Monday 7 Dey schedule lists orthodontics session 16');
 
 // The two postponed partial theory sessions share the original source dates.
 foreach ([
