@@ -154,6 +154,61 @@ function dent_bot_enrich_delivery_routes(array $deliveries, array $identityStore
     return $deliveries;
 }
 
+/**
+ * Both bots ask for payment results every 30 seconds and almost always get nothing, yet each call decoded
+ * the whole payments store. When a call finds nothing to do, remember the exact files it looked at; until
+ * one of them changes (or a lease can expire) the answer is known to be the same.
+ */
+function dent_bot_payment_claim_signature(): string
+{
+    $parts = [];
+    foreach ([
+        dent_storage_path('payments/store.json'),
+        dent_bot_payment_delivery_store_path(),
+        dent_bot_store_path(),
+        dent_storage_path('auth/users.json'),
+    ] as $path) {
+        clearstatcache(true, $path);
+        $stat = @stat($path);
+        if ($stat === false) {
+            return '';
+        }
+        $parts[] = $stat['ino'] . ':' . $stat['size'] . ':' . $stat['mtime'];
+    }
+    return implode('|', $parts);
+}
+
+function dent_bot_payment_claim_idle_path(string $platform): string
+{
+    return dent_storage_path('cache/bot_payment_claim_idle_' . $platform . '.json');
+}
+
+function dent_bot_payment_claim_idle_poll(string $platform, string $signature, int $now): ?array
+{
+    if ($signature === '') {
+        return null;
+    }
+    $idle = json_decode((string) @file_get_contents(dent_bot_payment_claim_idle_path($platform)), true);
+    if (!is_array($idle) || !is_array($idle['poll'] ?? null) || (int) ($idle['until'] ?? 0) <= $now
+        || !hash_equals((string) ($idle['signature'] ?? ''), $signature)) {
+        return null;
+    }
+    return $idle['poll'];
+}
+
+function dent_bot_payment_claim_remember_idle(string $platform, string $signature, int $until, array $poll): void
+{
+    if ($signature === '' || $until <= time()) {
+        return;
+    }
+    $path = dent_bot_payment_claim_idle_path($platform);
+    dent_ensure_directory(dirname($path));
+    $temp = $path . '.tmp.' . bin2hex(random_bytes(6));
+    if (@file_put_contents($temp, json_encode(['signature' => $signature, 'until' => $until, 'poll' => $poll])) !== false) {
+        @rename($temp, $path);
+    }
+}
+
 function dent_bot_delivery_stores_ensure_migrated(): void
 {
     static $ready = false;
@@ -277,6 +332,31 @@ function dent_bot_cleanup_payment_delivery_store(array &$store, int $now): void
     }
 }
 
+/** Finished deliveries are kept to prevent repeats; only seminar receipts are read again with their text. */
+const DENT_BOT_FINISHED_PAYLOAD_KEEP_SECONDS = 86400;
+
+function dent_bot_notification_delivery_needs_payload(array $delivery): bool
+{
+    $payload = is_array($delivery['notificationPayload'] ?? null) ? $delivery['notificationPayload'] : [];
+    return str_starts_with((string) ($payload['sourceKey'] ?? ''), 'oral-seminar-')
+        || str_starts_with((string) ($payload['source'] ?? ''), 'oral-seminar-');
+}
+
+/** The outbox kept a full copy of every notification per recipient forever (70 MB): drop it once finished. */
+function dent_bot_compact_finished_notification_delivery(array $delivery, int $now): array
+{
+    if (!isset($delivery['notificationPayload']) || !in_array((string) ($delivery['status'] ?? ''), ['delivered', 'failed'], true)) {
+        return $delivery;
+    }
+    $finishedAt = strtotime((string) (($delivery['deliveredAt'] ?? '') ?: ($delivery['lastAttemptAt'] ?? '')));
+    if ($finishedAt === false || $finishedAt > $now - DENT_BOT_FINISHED_PAYLOAD_KEEP_SECONDS
+        || dent_bot_notification_delivery_needs_payload($delivery)) {
+        return $delivery;
+    }
+    unset($delivery['notificationPayload'], $delivery['platformUserIdEncrypted']);
+    return $delivery;
+}
+
 function dent_bot_cleanup_notification_delivery_store(array &$store, int $now): void
 {
     $retentionDays = max(7, min(365, (int) (getenv('DENT_BOT_NOTIFICATION_DELIVERY_RETENTION_DAYS') ?: 90)));
@@ -290,6 +370,10 @@ function dent_bot_cleanup_notification_delivery_store(array &$store, int $now): 
         $referenceAt = strtotime((string) (($delivery['deliveredAt'] ?? '') ?: ($delivery['lastAttemptAt'] ?? '')));
         if (in_array($status, ['delivered', 'failed'], true) && $referenceAt !== false && $referenceAt < $terminalBefore) {
             unset($store['deliveries'][$key]);
+            continue;
+        }
+        if (isset($delivery['notificationPayload'])) {
+            $store['deliveries'][$key] = dent_bot_compact_finished_notification_delivery($delivery, $now);
         }
     }
 }

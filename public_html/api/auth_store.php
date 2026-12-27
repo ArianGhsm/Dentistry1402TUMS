@@ -1400,6 +1400,7 @@ function dent_normalize_user_record($studentNumber, array $user): array
         'phoneVerifiedAt' => $phoneVerifiedAt,
         'phoneLoginEnabled' => $phoneLoginEnabled,
         'phoneNudgeDismissedAt' => $phoneNudgeDismissedAt,
+        'phoneOtpOptOut' => !empty($user['phoneOtpOptOut']),
         'nationalCode' => $nationalCode,
         'directoryPhoneNumber' => $directoryPhoneNumber,
         'rotationOverride' => $rotationOverride,
@@ -1782,6 +1783,7 @@ function dent_save_user_store(array $store): void
 
     dent_write_auth_store_payload($nextStore);
     dent_auth_store_runtime_cache($nextStore, true);
+    dent_auth_store_end_update();
 
     $publicUsersCache = &dent_public_users_cache_ref();
     $publicUsersCache = [];
@@ -2079,6 +2081,7 @@ function dent_auth_session_validate_and_touch(string $studentNumber): bool
     if ($lastTouch <= 0 || (time() - $lastTouch) >= 300) {
         dent_auth_session_register($studentNumber, false);
     }
+    dent_auth_session_extend_cookie();
     return true;
 }
 
@@ -2330,6 +2333,7 @@ function dent_persist_user(array $user): array
         dent_error('شناسه کاربر نامعتبر است.', 422);
     }
 
+    dent_auth_store_begin_update();
     $store = dent_load_user_store();
     $existing = $store['users'][$studentNumber] ?? [];
 
@@ -2665,7 +2669,9 @@ function dent_owner_set_user_password(string $studentNumber, string $newPassword
     }
 
     $user['passwordHash'] = dent_hash_password($newPassword);
-    return dent_persist_user($user);
+    $updated = dent_persist_user($user);
+    dent_auth_session_revoke_all_for($studentNumber, 'password-set-by-manager', trim((string) ($_SESSION['auth_session_public_id'] ?? '')));
+    return $updated;
 }
 
 function dent_owner_set_user_rotation(
@@ -2714,6 +2720,7 @@ function dent_owner_set_user_rotation(
 
 function dent_mark_unassigned_students_as_campus(): array
 {
+    dent_auth_store_begin_update();
     $store = dent_load_user_store();
     $updatedUsers = [];
     $updatedStudentNumbers = [];
@@ -2771,6 +2778,7 @@ function dent_mark_unassigned_students_as_campus(): array
 
 function dent_create_cohort(array $input): array
 {
+    dent_auth_store_begin_update();
     $store = dent_load_user_store();
     $productType = strtolower(trim((string) ($input['productType'] ?? 'dentistry')));
     if (!in_array($productType, ['dentistry', 'prosthesis', 'site-users'], true)) {
@@ -2867,6 +2875,7 @@ function dent_create_student_account(
         dent_error('رمز عبور باید حداقل ۶ کاراکتر باشد.', 422);
     }
 
+    dent_auth_store_begin_update();
     $store = dent_load_user_store();
     if (isset($store['users'][$studentNumber])) {
         dent_error('برای این شماره دانشجویی حسابی وجود دارد.', 409);
@@ -2924,7 +2933,7 @@ function dent_create_student_account(
     return $store['users'][$studentNumber];
 }
 
-function dent_owner_sync_cohort_users(string $cohortKey, array $entries, string $defaultPassword, bool $replaceExisting = false): array
+function dent_owner_sync_cohort_users(string $cohortKey, array $entries, string $defaultPassword, bool $replaceExisting = false, bool $allowCohortTransfer = false): array
 {
     $cohortKey = dent_clean_cohort_key($cohortKey);
     if ($cohortKey === '') {
@@ -2936,6 +2945,7 @@ function dent_owner_sync_cohort_users(string $cohortKey, array $entries, string 
         dent_error('رمز پیش‌فرض باید حداقل ۶ کاراکتر باشد.', 422);
     }
 
+    dent_auth_store_begin_update();
     $store = dent_load_user_store();
     if (!isset($store['cohorts'][$cohortKey])) {
         dent_error('ورودی انتخاب‌شده پیدا نشد.', 404);
@@ -2984,6 +2994,9 @@ function dent_owner_sync_cohort_users(string $cohortKey, array $entries, string 
                 if (!$replaceExisting) {
                     dent_error('شماره دانشجویی ' . $studentNumber . ' در ورودی دیگری ثبت شده است.', 409);
                 }
+                if (!$allowCohortTransfer) {
+                    dent_error('شماره دانشجویی ' . $studentNumber . ' در ورودی دیگری ثبت شده است؛ جابه‌جایی حساب بین ورودی‌ها فقط با مالک است.', 403);
+                }
                 if (dent_is_prosthesis_cohort_key($existingCohortKey) !== dent_is_prosthesis_cohort_key($cohortKey)) {
                     dent_error('شماره دانشجویی ' . $studentNumber . ' در زیرمحصول دیگری ثبت شده است.', 409);
                 }
@@ -2994,7 +3007,6 @@ function dent_owner_sync_cohort_users(string $cohortKey, array $entries, string 
             $existing['name'] = $fullName;
             $existing['role'] = $role;
             $existing['cohortKey'] = $cohortKey;
-            $existing['passwordHash'] = dent_hash_password($defaultPassword);
             $existing['updatedAt'] = $now;
             $users[$studentNumber] = dent_normalize_user_record($studentNumber, $existing);
             $updatedUsers[] = dent_public_user($users[$studentNumber]);
@@ -3076,7 +3088,8 @@ function dent_owner_remove_user_phone(string $studentNumber): array
         dent_error('کاربر موردنظر پیدا نشد.', 404);
     }
 
-    return dent_remove_phone_number($user);
+    // An owner clears a number so the student can register again; that is not the student's opt-out.
+    return dent_remove_phone_number($user, false);
 }
 
 function dent_owner_delete_student_account(string $studentNumber): array
@@ -3090,6 +3103,7 @@ function dent_owner_delete_student_account(string $studentNumber): array
         dent_error('حساب مالک اصلی قابل حذف نیست.', 422);
     }
 
+    dent_auth_store_begin_update();
     $store = dent_load_user_store();
     $user = $store['users'][$studentNumber] ?? null;
     if (!is_array($user)) {
@@ -3246,6 +3260,7 @@ function dent_save_auth_meta_store(array $store): void
         'otp' => $store['otp'],
         'siteAppearance' => $store['siteAppearance'],
     ]);
+    dent_auth_meta_end_update();
 }
 
 function dent_site_appearance_public_settings(): array
@@ -3263,6 +3278,7 @@ function dent_site_appearance_public_settings(): array
 
 function dent_save_site_appearance_owner_config(array $input): array
 {
+    dent_auth_meta_begin_update();
     $meta = dent_load_auth_meta_store();
     if (!is_array($meta['siteAppearance'] ?? null)) {
         $meta['siteAppearance'] = dent_default_auth_meta_store()['siteAppearance'];
@@ -3604,6 +3620,12 @@ function dent_find_login_otp_user_by_phone(string $phoneNumber): ?array
             continue;
         }
 
+        // The student switched SMS sign-in off or removed their number: the directory copy must not undo that.
+        if (!empty($user['phoneOtpOptOut'])
+            || ($storedPhone !== '' && trim((string) ($user['phoneVerifiedAt'] ?? '')) !== '' && empty($user['phoneLoginEnabled']))) {
+            continue;
+        }
+
         $user['_otpPhoneFallback'] = true;
         $user['_otpPhoneFallbackSource'] = $directoryPhone === $normalizedPhone ? 'directory' : 'dis-request';
         $candidates[$normalizedStudentNumber] = $user;
@@ -3620,6 +3642,7 @@ function dent_find_login_otp_user_by_phone(string $phoneNumber): ?array
     return null;
 }
 
+require_once __DIR__ . '/auth_store_guards.php';
 require_once __DIR__ . '/auth_store_sms.php';
 
 require_once __DIR__ . '/auth_store_otp.php';
@@ -3709,6 +3732,7 @@ function dent_verify_phone_enrollment_otp(array $user, string $phoneNumber, stri
     $user['phoneNumber'] = $normalizedPhone;
     $user['phoneVerifiedAt'] = dent_iso_now();
     $user['phoneLoginEnabled'] = true;
+    $user['phoneOtpOptOut'] = false;
     $user['phoneNudgeDismissedAt'] = '';
     return dent_persist_user($user);
 }
@@ -3731,10 +3755,11 @@ function dent_set_phone_login_enabled(array $user, bool $enabled): array
         dent_error('شماره موبایل هنوز تایید نشده است.', 422);
     }
     $user['phoneLoginEnabled'] = $enabled;
+    $user['phoneOtpOptOut'] = !$enabled;
     return dent_persist_user($user);
 }
 
-function dent_remove_phone_number(array $user): array
+function dent_remove_phone_number(array $user, bool $optOut = true): array
 {
     $studentNumber = dent_normalize_student_number((string) ($user['studentNumber'] ?? ''));
     if ($studentNumber === '') {
@@ -3746,12 +3771,14 @@ function dent_remove_phone_number(array $user): array
         $user['phoneNumber'] = '';
         $user['phoneVerifiedAt'] = '';
         $user['phoneLoginEnabled'] = false;
+        $user['phoneOtpOptOut'] = $optOut;
         return dent_persist_user($user);
     }
 
     $user['phoneNumber'] = '';
     $user['phoneVerifiedAt'] = '';
     $user['phoneLoginEnabled'] = false;
+    $user['phoneOtpOptOut'] = $optOut;
     $user['phoneNudgeDismissedAt'] = dent_iso_now();
     $updated = dent_persist_user($user);
 
@@ -3804,6 +3831,7 @@ function dent_verify_login_otp(string $phoneNumber, string $otpCode): array
         $user['phoneNumber'] = $normalizedPhone;
         $user['phoneVerifiedAt'] = dent_iso_now();
         $user['phoneLoginEnabled'] = true;
+    $user['phoneOtpOptOut'] = false;
         $user['phoneNudgeDismissedAt'] = '';
         unset($user['_otpPhoneFallback'], $user['_otpPhoneFallbackSource']);
         $user = dent_persist_user($user);
@@ -3869,12 +3897,14 @@ function dent_verify_password_reset_otp(string $phoneNumber, string $otpCode, st
         $user['phoneNumber'] = $normalizedPhone;
         $user['phoneVerifiedAt'] = dent_iso_now();
         $user['phoneLoginEnabled'] = true;
+    $user['phoneOtpOptOut'] = false;
         $user['phoneNudgeDismissedAt'] = '';
     }
     unset($user['_otpPhoneFallback'], $user['_otpPhoneFallbackSource']);
     $user['passwordHash'] = dent_hash_password($newPassword);
     $user['updatedAt'] = dent_iso_now();
     $user = dent_persist_user($user);
+    dent_auth_session_revoke_all_for($studentNumber, 'password-reset');
 
     return dent_login_user($user);
 }
@@ -3887,12 +3917,11 @@ function dent_clear_phone_related_otp_records(string $studentNumber, string $pho
         return;
     }
 
+    dent_auth_meta_begin_update();
     $meta = dent_load_auth_meta_store();
-    if (!is_array($meta['otp'] ?? null)) {
-        return;
-    }
     $records = is_array($meta['otp']['records'] ?? null) ? $meta['otp']['records'] : [];
     if (!$records) {
+        dent_auth_meta_end_update();
         return;
     }
 
@@ -3911,6 +3940,7 @@ function dent_clear_phone_related_otp_records(string $studentNumber, string $pho
     }
 
     if (!$changed) {
+        dent_auth_meta_end_update();
         return;
     }
 

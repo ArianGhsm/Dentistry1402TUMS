@@ -70,6 +70,15 @@ function dent_otp_cleanup_records(array &$metaStore): bool
     return $changed;
 }
 
+/** Drop the code but keep the resend cooldown and hourly send count, so wrong guesses cannot buy more SMS. */
+function dent_otp_retire_code(array $record): array
+{
+    $record['codeHash'] = '';
+    $record['salt'] = '';
+    $record['attempts'] = 0;
+    return $record;
+}
+
 function dent_issue_otp_for_phone(string $purpose, string $phoneNumber, string $studentNumber = ''): array
 {
     $normalizedPhone = dent_normalize_phone_number($phoneNumber);
@@ -77,6 +86,7 @@ function dent_issue_otp_for_phone(string $purpose, string $phoneNumber, string $
         return ['success' => false, 'error' => 'شماره موبایل نامعتبر است.', 'statusCode' => 422];
     }
 
+    dent_auth_meta_begin_update();
     $meta = dent_load_auth_meta_store();
     $metaChanged = dent_otp_cleanup_records($meta);
     $records = is_array($meta['otp']['records'] ?? null) ? $meta['otp']['records'] : [];
@@ -89,6 +99,7 @@ function dent_issue_otp_for_phone(string $purpose, string $phoneNumber, string $
         if ($metaChanged) {
             dent_save_auth_meta_store($meta);
         }
+        dent_auth_meta_end_update();
         return [
             'success' => false,
             'error' => 'برای دریافت مجدد کد کمی صبر کن.',
@@ -107,6 +118,7 @@ function dent_issue_otp_for_phone(string $purpose, string $phoneNumber, string $
         if ($metaChanged) {
             dent_save_auth_meta_store($meta);
         }
+        dent_auth_meta_end_update();
         return [
             'success' => false,
             'error' => 'تعداد درخواست‌های کد تایید بیش از حد مجاز است. بعداً دوباره تلاش کن.',
@@ -131,8 +143,13 @@ function dent_issue_otp_for_phone(string $purpose, string $phoneNumber, string $
     $meta['otp']['records'] = $records;
     dent_save_auth_meta_store($meta);
 
+    // The provider call can take seconds: it runs outside the lock, then the record is written on fresh data.
     $sendResult = dent_sms_send_pattern($normalizedPhone, $code);
+    dent_auth_meta_begin_update();
+    $meta = dent_load_auth_meta_store();
+    $records = is_array($meta['otp']['records'] ?? null) ? $meta['otp']['records'] : [];
     if (!(bool) ($sendResult['success'] ?? false)) {
+        $records[$key] = is_array($records[$key] ?? null) ? $records[$key] : [];
         $records[$key]['lastSendFailedAt'] = time();
         $records[$key]['lastSendFailureMessage'] = dent_clean_text((string) ($sendResult['message'] ?? ''), 220);
         $records[$key]['codeHash'] = '';
@@ -191,6 +208,8 @@ function dent_verify_otp_for_phone(string $purpose, string $phoneNumber, string 
         return ['success' => false, 'error' => 'کد تایید نامعتبر است.', 'statusCode' => 422];
     }
 
+    // Attempts are counted under the lock: parallel guesses must not share one attempt.
+    dent_auth_meta_begin_update();
     $meta = dent_load_auth_meta_store();
     dent_otp_cleanup_records($meta);
     $records = is_array($meta['otp']['records'] ?? null) ? $meta['otp']['records'] : [];
@@ -204,7 +223,7 @@ function dent_verify_otp_for_phone(string $purpose, string $phoneNumber, string 
     $now = time();
     $expiresAt = (int) ($record['expiresAt'] ?? 0);
     if ($expiresAt <= $now) {
-        unset($records[$key]);
+        $records[$key] = dent_otp_retire_code($record);
         $meta['otp']['records'] = $records;
         dent_save_auth_meta_store($meta);
         return ['success' => false, 'error' => 'کد تایید منقضی شده است.', 'statusCode' => 422];
@@ -212,12 +231,14 @@ function dent_verify_otp_for_phone(string $purpose, string $phoneNumber, string 
 
     $consumedAt = (int) ($record['consumedAt'] ?? 0);
     if ($consumedAt > 0) {
+        dent_auth_meta_end_update();
         return ['success' => false, 'error' => 'این کد قبلاً استفاده شده است.', 'statusCode' => 409];
     }
 
     $expectedStudent = dent_normalize_student_number((string) ($record['studentNumber'] ?? ''));
     $normalizedStudent = dent_normalize_student_number($studentNumber);
     if ($expectedStudent !== '' && $normalizedStudent !== '' && $expectedStudent !== $normalizedStudent) {
+        dent_auth_meta_end_update();
         return ['success' => false, 'error' => 'این کد برای کاربر دیگری صادر شده است.', 'statusCode' => 403];
     }
 
@@ -226,13 +247,14 @@ function dent_verify_otp_for_phone(string $purpose, string $phoneNumber, string 
     $salt = (string) ($record['salt'] ?? '');
     $expectedHash = (string) ($record['codeHash'] ?? '');
     if ($expectedHash === '' || $salt === '') {
+        dent_auth_meta_end_update();
         return ['success' => false, 'error' => 'کد فعالی برای این شماره ثبت نشده است. دوباره درخواست ارسال بده.', 'statusCode' => 404];
     }
     $candidateHash = hash_hmac('sha256', $normalizedCode, dent_auth_secret_key() . '|' . $salt);
     if (!hash_equals($expectedHash, $candidateHash)) {
         $attempts++;
         if ($attempts >= $maxAttempts) {
-            unset($records[$key]);
+            $records[$key] = dent_otp_retire_code($record);
         } else {
             $record['attempts'] = $attempts;
             $records[$key] = $record;

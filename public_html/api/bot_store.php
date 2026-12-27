@@ -1125,10 +1125,17 @@ function dent_bot_claim_payment_result_deliveries(string $platform, array $paylo
     }
     $limit = max(1, min(20, (int) ($payload['limit'] ?? 10)));
     $now = time();
+    // Taken before reading: a write that lands in between changes the signature and forces a full pass.
+    $signature = dent_bot_payment_claim_signature();
+    $idlePoll = dent_bot_payment_claim_idle_poll($platform, $signature, $now);
+    if ($idlePoll !== null) {
+        return ['success' => true, 'contractVersion' => 'bot-payment-return-v1', 'deliveries' => [], 'poll' => $idlePoll];
+    }
     $orders = dent_bot_payment_orders();
     dent_bot_delivery_stores_ensure_migrated();
     $identityStore = dent_bot_identity_snapshot_optional() ?? dent_bot_store_default();
-    return dent_bot_payment_delivery_store_with_lock(static function (array &$store) use ($identityStore, $platform, $limit, $now, $orders): array {
+    $idleUntil = $now + 600;
+    $claimed = dent_bot_payment_delivery_store_with_lock(static function (array &$store) use ($identityStore, $platform, $limit, $now, $orders, &$idleUntil): array {
         dent_bot_cleanup_payment_delivery_store($store, $now);
         $poll = dent_bot_backfill_payment_success_deliveries($store, $identityStore, $orders);
         $deliveries = [];
@@ -1138,6 +1145,9 @@ function dent_bot_claim_payment_result_deliveries(string $platform, array $paylo
             }
             $status = (string) ($delivery['status'] ?? 'pending');
             $attempts = max(0, (int) ($delivery['attempts'] ?? 0));
+            if ($status === 'leased' && (int) ($delivery['leaseUntil'] ?? 0) > $now) {
+                $idleUntil = min($idleUntil, (int) $delivery['leaseUntil']);
+            }
             if ($status === 'delivered' || $status === 'failed' || ($status === 'leased' && (int) ($delivery['leaseUntil'] ?? 0) > $now)) {
                 continue;
             }
@@ -1205,6 +1215,10 @@ function dent_bot_claim_payment_result_deliveries(string $platform, array $paylo
         }
         return ['success' => true, 'contractVersion' => 'bot-payment-return-v1', 'deliveries' => $deliveries, 'poll' => $poll];
     }, 'claim-payment-results');
+    if (($claimed['deliveries'] ?? null) === []) {
+        dent_bot_payment_claim_remember_idle($platform, $signature, $idleUntil, is_array($claimed['poll'] ?? null) ? $claimed['poll'] : []);
+    }
+    return $claimed;
 }
 
 function dent_bot_ack_payment_result_delivery(string $platform, array $payload): array
