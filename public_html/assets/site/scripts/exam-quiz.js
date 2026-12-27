@@ -2789,16 +2789,14 @@
         return JSON.parse(value || window.sessionStorage.getItem(key) || "null");
     }
 
-    /* The old study draft names no owner. It is this learner's when it repeats something their account already has;
-       otherwise it may be another person's on a shared phone and stays untouched. */
-    function sharesStudyEntry(oldDraft, serverState) {
-        var old = normalizeStudyState(oldDraft, exam.questions.length);
-        return ["notesByQuestion", "struckOptionsByQuestion", "highlightsByQuestion"].some(function (field) {
-            var mine = serverState[field] || {};
-            return Object.keys(old[field] || {}).some(function (index) {
-                return Object.prototype.hasOwnProperty.call(mine, index)
-                    && JSON.stringify(old[field][index]) === JSON.stringify(mine[index]);
-            });
+    /* The old study draft names no owner. Two people can strike the same option, but the same written note is only in
+       both places when this learner wrote it; anything else may be another person's and stays untouched. */
+    function sharesWrittenNote(oldDraft, serverState) {
+        var old = normalizeStudyState(oldDraft, exam.questions.length).notesByQuestion || {};
+        var mine = serverState.notesByQuestion || {};
+        return Object.keys(old).some(function (index) {
+            var note = String(old[index] || "").trim();
+            return note.length >= 12 && Object.prototype.hasOwnProperty.call(mine, index) && String(mine[index] || "").trim() === note;
         });
     }
 
@@ -2840,7 +2838,7 @@
             } else {
                 var oldStudy = window.localStorage.getItem(legacyStorageBase + ":study");
                 if (oldStudy && !window.localStorage.getItem(studyDraftKey)
-                    && sharesStudyEntry(JSON.parse(oldStudy), exam.viewerState.studyState)) {
+                    && sharesWrittenNote(JSON.parse(oldStudy), exam.viewerState.studyState)) {
                     window.localStorage.setItem(studyDraftKey, oldStudy);
                     window.localStorage.removeItem(legacyStorageBase + ":study");
                 }
