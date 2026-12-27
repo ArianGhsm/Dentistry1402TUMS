@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>امور کلاس | ورودی ۱۴۰۲ دندانپزشکی</title>
     <meta name="description" content="برنامه‌ها، تکالیف، امتحان‌ها، اطلاعیه‌ها و مدیریت امور کلاس ورودی ۱۴۰۲.">
-    <meta name="theme-color" content="#f4f7f6">
+    <meta name="theme-color" content="#0b3f3c">
     <meta name="robots" content="noindex,nofollow,noarchive">
     <link rel="manifest" href="/manifest.webmanifest?v=20260722-200509">
     <link rel="icon" type="image/png" href="/assets/images/favicon.png?v=20260722-200509">
@@ -16,9 +16,9 @@
     <link rel="stylesheet" href="/assets/site/styles/app.css?v=20260722-200509">
     <link rel="stylesheet" href="/assets/site/styles/hub.css?v=20260722-200509">
     <link rel="stylesheet" href="/assets/site/styles/theme.css?v=20260812-phase4b">
-    <link rel="stylesheet" href="/assets/classops_ops/classops_ops.css?v=classops-surface-v1">
-    <link rel="stylesheet" href="/assets/classops_ops/classops_stage2.css?v=classops-stage2-v1">
-    <link rel="stylesheet" href="/assets/classops_ops/class_operations_product.css?v=class-operations-product-v1">
+    <link rel="stylesheet" href="/assets/classops_ops/classops_ops.css?v=20261227-clinic1">
+    <link rel="stylesheet" href="/assets/classops_ops/classops_stage2.css?v=20261227-clinic1">
+    <link rel="stylesheet" href="/assets/classops_ops/class_operations_product.css?v=20261227-clinic1">
 </head>
 <body class="app-dashboard-page classops-page class-operations-page">
     <div class="background-overlay" aria-hidden="true"></div>
@@ -38,9 +38,8 @@
     <main class="class-operations-main" aria-labelledby="classops-page-title">
         <section class="class-operations-head">
             <div class="class-operations-head__copy">
-                <span class="class-operations-kicker">ورودی ۱۴۰۲</span>
                 <h2 id="classops-page-title">امور کلاس</h2>
-                <p>برنامه‌ها، تغییرات کلاس، تکالیف، امتحان‌ها و اطلاعیه‌های مهم را از یک جا ببین. ابزارهای مدیریتی فقط برای مالک نمایش داده می‌شوند.</p>
+                <p>برنامه‌ها، تغییرات کلاس، تکالیف، امتحان‌ها و اطلاعیه‌های مهم را از یک جا ببین.</p>
             </div>
             <button id="classops-refresh" type="button" class="classops-button classops-button--secondary">تازه‌سازی</button>
         </section>
@@ -51,14 +50,13 @@
             <div class="class-operations-card__head">
                 <div>
                     <h3 id="classops-student-title">کارهای کلاس من</h3>
-                    <p>فقط مواردی که برای حساب شما ثبت شده‌اند نمایش داده می‌شوند.</p>
+                    <p>اطلاعیه، تکلیف و امتحان‌هایی که برای تو ثبت شده است.</p>
                 </div>
-                <span class="class-operations-badge">دانشجو</span>
             </div>
             <p id="classops-student-state" class="classops-state" role="status" aria-live="polite">در حال آماده‌سازی…</p>
             <div class="classops-action-row">
-                <button id="classops-student-tomorrow" type="button" class="classops-button classops-button--primary">🌤 فردا</button>
-                <button id="classops-student-weekly" type="button" class="classops-button classops-button--secondary">🗓 هفته پیش رو</button>
+                <button id="classops-student-tomorrow" type="button" class="classops-button classops-button--primary">برنامهٔ فردا</button>
+                <button id="classops-student-weekly" type="button" class="classops-button classops-button--secondary">هفتهٔ آینده</button>
             </div>
             <div id="classops-student-digest" class="classops-readable" hidden aria-live="polite"></div>
             <div id="classops-student-list" class="class-operations-student-list"></div>
@@ -75,7 +73,6 @@
                             <h3>ثبت مورد جدید</h3>
                             <p>ابتدا پیش‌نمایش را ببین؛ بدون تأیید نهایی چیزی ثبت یا ارسال نمی‌شود.</p>
                         </div>
-                        <span class="class-operations-badge">مدیریت</span>
                     </div>
                     <form id="classops-draft-form" class="classops-form">
                         <label class="classops-form__full">نوع
@@ -254,8 +251,8 @@
                     </div>
                 </div>
                 <div class="classops-action-row">
-                    <button id="classops-digest-tomorrow" type="button" class="classops-button classops-button--primary">🌤 فردا</button>
-                    <button id="classops-digest-weekly" type="button" class="classops-button classops-button--secondary">🗓 هفته پیش رو</button>
+                    <button id="classops-digest-tomorrow" type="button" class="classops-button classops-button--primary">برنامهٔ فردا</button>
+                    <button id="classops-digest-weekly" type="button" class="classops-button classops-button--secondary">هفتهٔ آینده</button>
                 </div>
                 <div id="classops-digest-output" class="classops-readable" hidden></div>
             </section>
@@ -274,10 +271,10 @@
     <script src="/assets/site/scripts/pwa.js?v=20260722-200509"></script>
     <script src="/assets/site/scripts/auth.js?v=20260722-200509"></script>
     <script src="/assets/site/scripts/shell.js?v=20260813-three-nav1"></script>
-    <script src="/assets/classops_ops/classops_ops.js?v=classops-surface-v1"></script>
+    <script src="/assets/classops_ops/classops_ops.js?v=classops-surface-v2"></script>
     <script src="/assets/classops_ops/classops_ops_dom.js?v=classops-surface-v1"></script>
-    <script src="/assets/classops_ops/classops_stage2_dom.js?v=classops-stage2-v1"></script>
-    <script src="/assets/classops_ops/class_operations_product.js?v=class-operations-product-v1"></script>
+    <script src="/assets/classops_ops/classops_stage2_dom.js?v=20261227-clinic1"></script>
+    <script src="/assets/classops_ops/class_operations_product.js?v=20261227-clinic1"></script>
     <script>
         window.addEventListener("DOMContentLoaded", function () {
             if (window.ClassOpsOps && typeof window.ClassOpsOps.mountOperationsCenter === "function") {

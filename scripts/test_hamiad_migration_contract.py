@@ -29,13 +29,12 @@ http = (ROOT / 'public_html/api/hamiad_http.php').read_text()
 course = (ROOT / 'public_html/api/hamiad_courses.php').read_text()
 pwa = (ROOT / 'public_html/sw.js').read_text()
 account_js = (ROOT / 'public_html/assets/site/scripts/account.js').read_text()
-home_js = (ROOT / 'public_html/assets/site/scripts/app-home.js').read_text()
+home_js = (ROOT / 'public_html/assets/site/scripts/home-2026.js').read_text()
 assert 'function hamiad_get_html_with_waf_retry' in http
 assert "hamiad_merge_cookies($cookies" in http
 assert 'hamiad_get_html_with_waf_retry($url, $cookies)' in course
 assert "hamiad_get_html_with_waf_retry(" in course
 assert 'data-home-quick="hamiad"' not in home  # quick-access row retired (bot-first, 2026-11-12)
-assert 'hamiad: {' in home_js
 assert 'نوید' not in account_js
 assert 'نوید' not in home_js
 _sw_version = re.search(r'const APP_VERSION = "(\d{8})-[^"]+";', pwa)

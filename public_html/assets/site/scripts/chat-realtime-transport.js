@@ -21,6 +21,7 @@
     var setConversationReadStateById = context.setConversationReadStateById;
     var state = context.state;
     var syncConversation = context.syncConversation;
+    var isThreadOnScreen = context.isThreadOnScreen || function () { return true; };
     var toNumber = context.toNumber;
 
   function clearStreamRetryTimer() {
@@ -130,6 +131,8 @@
     var opts = asObject(options) || {};
     if (!state.me.loggedIn) return Promise.resolve(null);
     var conversationId = normalizeSpace(opts.conversationId != null ? opts.conversationId : state.activeConversationId);
+    state.presenceConversationId = conversationId;
+    state.presenceSentAt = Date.now();
     var payload = {
       conversationId: conversationId,
       typing: opts.typing === true ? "1" : "0",
@@ -163,6 +166,16 @@
         schedulePresenceHeartbeat(CHAT_PRESENCE_HEARTBEAT_MS);
       });
     }, wait);
+  }
+
+  /** Every sync used to send a presence ping; one per heartbeat, or per thread change, is enough. */
+  function keepPresenceFresh() {
+    var fresh = Date.now() - (state.presenceSentAt || 0) < CHAT_PRESENCE_HEARTBEAT_MS;
+    if (fresh && state.presenceConversationId === normalizeSpace(state.activeConversationId)) {
+      if (!state.presenceHeartbeatTimer) schedulePresenceHeartbeat(CHAT_PRESENCE_HEARTBEAT_MS);
+      return;
+    }
+    schedulePresenceHeartbeat(0);
   }
 
   function clearTypingActivity(skipNetwork) {
@@ -306,37 +319,42 @@
       window.clearTimeout(state.pollingTimer);
     }
     state.pollingTimer = null;
-    state.pollInFlight = false;
+  }
+
+  /** Exactly one timer: syncing also refreshes the transport, which used to start a second loop each time. */
+  function schedulePoll() {
+    stopPolling();
+    if (!state.me.loggedIn || document.hidden) return;
+    var base = clamp(state.pollIntervalMs, MIN_POLL_MS, MAX_POLL_MS);
+    var wait = Math.min(30000, base * Math.pow(2, Math.min(3, state.pollFailures || 0)));
+    state.pollingTimer = window.setTimeout(function () {
+      state.pollingTimer = null;
+      if (state.pollInFlight && Date.now() - state.pollStartedAt < 30000) {
+        schedulePoll();
+        return;
+      }
+      state.pollInFlight = true;
+      state.pollStartedAt = Date.now();
+      syncConversation({
+        forceFull: false,
+        includeMembers: state.infoSheetOpen,
+        silent: true
+      }).then(function () {
+        state.pollFailures = 0;
+      }, function () {
+        state.pollFailures = (state.pollFailures || 0) + 1;
+      }).finally(function () {
+        state.pollInFlight = false;
+        if (!(state.transportMode === "sse" && state.streamConnected)) schedulePoll();
+      });
+    }, wait);
   }
 
   function startPolling() {
     stopPolling();
     if (!state.me.loggedIn) return;
     if (state.transportMode === "sse" && state.streamConnected) return;
-
-    var scheduleNextPoll = function () {
-      if (!state.me.loggedIn) {
-        state.pollingTimer = null;
-        return;
-      }
-      state.pollingTimer = window.setTimeout(function () {
-        if (state.pollInFlight) {
-          scheduleNextPoll();
-          return;
-        }
-        state.pollInFlight = true;
-        syncConversation({
-          forceFull: false,
-          includeMembers: state.infoSheetOpen,
-          silent: true
-        }).catch(function () {}).finally(function () {
-          state.pollInFlight = false;
-          scheduleNextPoll();
-        });
-      }, clamp(state.pollIntervalMs, MIN_POLL_MS, MAX_POLL_MS));
-    };
-
-    scheduleNextPoll();
+    schedulePoll();
   }
 
   function clearAutoReadTimer() {
@@ -352,6 +370,9 @@
     clearAutoReadTimer();
     var conversation = activeConversation();
     if (!conversation || !conversation.permissions || !conversation.permissions.canMarkRead) {
+      return;
+    }
+    if (document.hidden || !isThreadOnScreen() || state.keepUnreadConversationId === conversation.id) {
       return;
     }
     var targetMessageId = Math.max(0, Math.floor(toNumber(conversation.lastMessage && conversation.lastMessage.id, 0)));
@@ -392,6 +413,7 @@
       scheduleRealtimeReconnect: scheduleRealtimeReconnect,
       sendPresenceHeartbeat: sendPresenceHeartbeat,
       schedulePresenceHeartbeat: schedulePresenceHeartbeat,
+      keepPresenceFresh: keepPresenceFresh,
       clearTypingActivity: clearTypingActivity,
       handleComposerTypingActivity: handleComposerTypingActivity,
       startRealtimeStream: startRealtimeStream,

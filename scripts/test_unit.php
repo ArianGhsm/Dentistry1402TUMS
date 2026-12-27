@@ -617,6 +617,17 @@ unit_assert(
         && search_notes_token_for_cohort('prosthesis-1402') === 'prosthesis-1402',
     'search: auth cohort keys map to notes tokens'
 );
+unit_assert(
+    search_href_is_retired('/notes/1403/') && search_href_is_retired('https://dentistry1402tums.ir/resources/?x=1')
+        && !search_href_is_retired('/exams/notes/') && !search_href_is_retired('https://example.org/notes/a.pdf'),
+    'search: retired pages are not search results'
+);
+$_GET['cohort'] = 'dentistry-1402';
+unit_assert(
+    search_requested_cohort(['studentNumber' => '40311900001', 'role' => 'student', 'cohortKey' => 'dentistry-1403']) === 'dentistry-1403',
+    'search: a student always searches their own cohort'
+);
+unset($_GET['cohort']);
 
 // ---------------------------------------------------------------------------
 // Web Push: base64url helpers
@@ -942,10 +953,8 @@ unit_assert(
     'exams: home highlights use the two-entry index and never backfill an expired item'
 );
 $homeHighlightsApiSource = (string) file_get_contents(__DIR__ . '/../public_html/api/exams_home_highlights_api.php');
-$appHomeSource = (string) file_get_contents(__DIR__ . '/../public_html/assets/site/scripts/app-home.js');
 unit_assert(
-    str_contains($homeHighlightsApiSource, "cohortKey === dent_external_site_users_cohort_key()")
-        && str_contains($appHomeSource, 'cohortKey === "site-users"'),
+    str_contains($homeHighlightsApiSource, "cohortKey === dent_external_site_users_cohort_key()"),
     'exams: ordinary site users receive home highlights without changing auth cohort storage'
 );
 unit_assert(

@@ -113,7 +113,7 @@
         var head = make("div", "classops-digest-view__head");
         var headingCopy = make("div", "classops-digest-view__heading");
         headingCopy.appendChild(make("span", "classops-readable__eyebrow", weekly ? "نمای هفتگی" : "برنامه فردا"));
-        headingCopy.appendChild(make("h4", "classops-readable__title", weekly ? "هفته پیش رو" : "فردا"));
+        headingCopy.appendChild(make("h4", "classops-readable__title", weekly ? "هفتهٔ آینده" : "فردا"));
         var windowData = digest && digest.window || {};
         var range = "";
         if (weekly) {
@@ -282,7 +282,7 @@
                 list.innerHTML = items.length ? items.map(studentCard).join("") : '<div class="classops-readable__empty"><strong>فعلاً چیزی برای شما ثبت نشده است.</strong><span>اطلاعیه، تکلیف و تغییرات برنامه در این بخش نمایش داده می‌شوند.</span></div>';
                 return true;
             } catch (error) {
-                if (Number(error && error.status) === 403) return false;
+                if ([401, 403].indexOf(Number(error && error.status)) !== -1) return false;
                 root.hidden = false;
                 state.textContent = "این بخش فعلاً در دسترس نیست. صفحه را تازه کن و دوباره امتحان کن.";
                 list.innerHTML = "";
@@ -356,7 +356,7 @@
                 var output = $("classops-student-digest");
                 if (!output) return;
                 output.hidden = false;
-                renderFacts(output, kind === "weekly" ? "هفته پیش رو" : "فردا", [], "در حال آماده‌سازی…", "loading");
+                renderFacts(output, kind === "weekly" ? "هفتهٔ آینده" : "فردا", [], "در حال آماده‌سازی…", "loading");
                 try {
                     var result = await client.request(kind === "tomorrow" ? "tomorrow-summary" : "weekly-digest");
                     renderDigest(output, result && result.digest || {}, kind);

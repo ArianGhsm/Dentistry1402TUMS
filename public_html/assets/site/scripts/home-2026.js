@@ -1,8 +1,8 @@
 /*
  * Home 2026 (Navy & Brass): greeting, continue-exam card, reference-exam shelf
  * and upcoming class items. Everything here is progressive: a failed request
- * only keeps its section hidden; app-home.js still owns quick actions,
- * service flags and the new-exams feed.
+ * only keeps its section hidden. The owner block and the cohort's own name
+ * in the header follow the signed-in account.
  */
 (function () {
     "use strict";
@@ -98,6 +98,26 @@
         node.textContent = name ? "سلام " + name + "،" : "سلام،";
     }
 
+    /* ---------- account: cohort name and owner block ---------- */
+
+    function renderAccount(state) {
+        var user = state && state.loggedIn && state.user ? state.user : null;
+        document.querySelectorAll("[data-owner-only]").forEach(function (node) {
+            node.hidden = !(user && user.isOwner);
+        });
+        var year = /^dentistry-(\d{4})$/.exec(String(user && user.cohortKey || ""));
+        var group = user && user.isProsthesisStudent ? "ورودی ۱۴۰۲ پروتز" : "ورودی " + fa(year ? year[1] : "1402") + " دندانپزشکی";
+        var header = $(".site-header .site-info h1");
+        var footer = $(".site-footer p");
+        if (header) {
+            header.textContent = group + " تهران";
+        }
+        if (footer) {
+            footer.textContent = group + " تهران";
+        }
+        document.title = "خانه دانشجو | " + group;
+    }
+
     function bindSearch() {
         var button = $("[data-h26-search]");
         if (!button) {
@@ -143,8 +163,8 @@
             if (String(data.href).charAt(0) !== "/" || String(data.href).indexOf("//") === 0) {
                 return null;
             }
-            /* Exam restoration is tab-scoped (sessionStorage). Only advertise a
-               position that following the link will actually restore. */
+            /* Only advertise a position that following the link will actually
+               restore: the draft lives in this tab or, when kept, on the device. */
             var normalizeCohort = function (key) {
                 key = String(key || "").trim();
                 return key === "dentistry-1402" ? "" : key;
@@ -152,7 +172,8 @@
             if (normalizeCohort(data.cohort) !== normalizeCohort(activeCohortKey(authState()))) {
                 return null;
             }
-            var draft = data.draftKey ? JSON.parse(window.sessionStorage.getItem(String(data.draftKey)) || "null") : null;
+            var draftKey = String(data.draftKey || "");
+            var draft = draftKey ? JSON.parse(window.sessionStorage.getItem(draftKey) || window.localStorage.getItem(draftKey) || "null") : null;
             if (!draft || !draft.started) {
                 return null;
             }
@@ -761,7 +782,7 @@
         var title = document.createElement("strong");
         title.textContent = item.title || "";
         var meta = document.createElement("small");
-        meta.textContent = [withDay ? dayLabel(digestTime(item)) : "", timeLabel(item), item.location || ""].filter(Boolean).join("، ");
+        meta.textContent = [withDay && digestTime(item) ? relativeDay(digestTime(item)) + dayLabel(digestTime(item)) : "", timeLabel(item), item.location || ""].filter(Boolean).join("، ");
         row.appendChild(title);
         if (meta.textContent) {
             row.appendChild(meta);
@@ -773,7 +794,7 @@
         var row = document.createElement("div");
         row.className = "h26-plan__row h26-plan__row--schedule";
         var day = document.createElement("strong");
-        day.textContent = dayLabel(digestTime(item)) || (item.title || "");
+        day.textContent = dayLabel(digestTime(item)) ? relativeDay(digestTime(item)) + dayLabel(digestTime(item)) : (item.title || "");
         var body = document.createElement("p");
         body.textContent = String(item.description || "").trim();
         row.appendChild(day);
@@ -781,6 +802,12 @@
             row.appendChild(body);
         }
         return row;
+    }
+
+    function relativeDay(time) {
+        var today = Date.parse(new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tehran" }).format(new Date()) + "T00:00:00+03:30");
+        var days = Math.floor((time - today) / 86400000);
+        return time && days === 0 ? "امروز، " : time && days === 1 ? "فردا، " : "";
     }
 
     var planLoadedFor = "";
@@ -801,9 +828,10 @@
             return;
         }
         planLoadedFor = key;
-        getJson("/api/classops_api.php?action=weekly-digest").then(function (payload) {
-            var digest = payload && payload.digest ? payload.digest : null;
-            var sections = digest && Array.isArray(digest.sections) ? digest.sections : [];
+        /* seven days from today; the bots' weekly digest starts next Saturday and would skip this week */
+        getJson("/api/classops_api.php?action=upcoming-days").then(function (payload) {
+            var upcoming = payload && payload.upcoming ? payload.upcoming : null;
+            var sections = upcoming && Array.isArray(upcoming.sections) ? upcoming.sections : [];
             var byKey = {};
             sections.forEach(function (section) {
                 byKey[section.key] = Array.isArray(section.items) ? section.items : [];
@@ -843,13 +871,21 @@
                     return planRow(item, true);
                 }));
             }
-            box.hidden = holder.childElementCount === 0;
+            if (!holder.childElementCount) {
+                var quiet = document.createElement("p");
+                quiet.className = "h26-plan__quiet";
+                quiet.textContent = "برای هفت روز آینده چیزی ثبت نشده است.";
+                holder.appendChild(quiet);
+            }
+            box.hidden = false;
         }).catch(function () {
             box.hidden = true;
+            planLoadedFor = "";
         });
     }
 
     function syncAuth(state) {
+        renderAccount(state);
         renderHello(state);
         renderContinue();
         renderShelf(state);

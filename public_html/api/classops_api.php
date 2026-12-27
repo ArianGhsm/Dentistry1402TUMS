@@ -391,6 +391,13 @@ try {
         )]);
     }
 
+    if ($action === 'upcoming-days') {
+        classops_api_require_method('GET');
+        $viewer = classops_api_user_for_digest();
+        classops_assert_known_keys($_GET,['action']);
+        dent_json_response(['success'=>true,'upcoming'=>classops_stage2_upcoming($viewer)]);
+    }
+
     // Preview-only management actions.
     if ($action === 'draft-validate') {
         classops_api_owner_for_post();

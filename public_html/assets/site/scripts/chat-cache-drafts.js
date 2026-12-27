@@ -228,9 +228,8 @@
         forceStick: true,
         smooth: false
       });
-      state.hasMoreBefore = thread.hasMoreBefore === true;
-      state.lastMessageId = Math.max(state.lastMessageId, Math.floor(toNumber(thread.lastMessageId, 0)));
-      state.oldestMessageId = Math.max(0, Math.floor(toNumber(thread.oldestMessageId, state.oldestMessageId)));
+      // Only the tail is cached: older pages must continue from what is really on screen.
+      state.hasMoreBefore = thread.hasMoreBefore === true || toNumber(thread.oldestMessageId, 0) < state.oldestMessageId;
     } else if (state.activeConversationId) {
       clearThreadState();
       setThreadVisible(true);
