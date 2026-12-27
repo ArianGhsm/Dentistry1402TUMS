@@ -227,6 +227,32 @@ function content_parse_expires_at($value): string
     return date('c', $timestamp);
 }
 
+/** Stored expiry times stay as they are, also after they pass; only then can the link stay closed. */
+function content_clean_stored_expires_at($value): string
+{
+    $value = trim((string) $value);
+    $timestamp = $value === '' ? false : strtotime($value);
+    return $timestamp === false ? '' : date('c', $timestamp);
+}
+
+/** Expiry sent with an edit: unchanged keeps it, empty removes it, and a past time is refused, not dropped. */
+function content_edited_expires_at($value, string $existing): string
+{
+    $value = trim((string) $value);
+    if ($value === '') {
+        return '';
+    }
+    $timestamp = strtotime($value);
+    $current = strtotime($existing);
+    if ($timestamp !== false && $current !== false && intdiv($timestamp, 60) === intdiv($current, 60)) {
+        return $existing;
+    }
+    if ($timestamp === false || $timestamp <= time()) {
+        dent_error('زمان انقضا باید در آینده باشد.', 422);
+    }
+    return date('c', $timestamp);
+}
+
 function content_is_expired(array $record): bool
 {
     $expiresAt = trim((string) ($record['expiresAt'] ?? ''));
@@ -420,7 +446,7 @@ function content_normalize_file_record(string $key, array $record): ?array
         'uploadedBy' => dent_normalize_student_number((string) ($record['uploadedBy'] ?? '')),
         'downloadCount' => max(0, (int) ($record['downloadCount'] ?? 0)),
         'lastDownloadedAt' => trim((string) ($record['lastDownloadedAt'] ?? '')),
-        'expiresAt' => content_parse_expires_at($record['expiresAt'] ?? ''),
+        'expiresAt' => content_clean_stored_expires_at($record['expiresAt'] ?? ''),
         'passwordHash' => (string) ($record['passwordHash'] ?? ''),
         'downloadLimit' => content_normalize_download_limit($record['downloadLimit'] ?? 0),
         'deletedAt' => trim((string) ($record['deletedAt'] ?? '')),
@@ -457,7 +483,7 @@ function content_normalize_paste_record(string $key, array $record): ?array
         'viewCount' => max(0, (int) ($record['viewCount'] ?? 0)),
         'rawViewCount' => max(0, (int) ($record['rawViewCount'] ?? 0)),
         'lastViewedAt' => trim((string) ($record['lastViewedAt'] ?? '')),
-        'expiresAt' => content_parse_expires_at($record['expiresAt'] ?? ''),
+        'expiresAt' => content_clean_stored_expires_at($record['expiresAt'] ?? ''),
         'passwordHash' => (string) ($record['passwordHash'] ?? ''),
         'deletedAt' => trim((string) ($record['deletedAt'] ?? '')),
     ];
@@ -673,6 +699,16 @@ function content_build_download_host_file_record(array $upload, array $owner, ar
     ];
 }
 
+/** What a visitor may know about a link that is closed or still needs its password: nothing about the content. */
+function content_locked_public_payload(array $record): array
+{
+    return [
+        'token' => (string) ($record['token'] ?? ''),
+        'publicState' => content_public_state($record),
+        'hasPassword' => (string) ($record['passwordHash'] ?? '') !== '',
+    ];
+}
+
 function content_file_public_payload(array $file, bool $owner = false): array
 {
     $token = (string) ($file['token'] ?? '');
@@ -682,6 +718,8 @@ function content_file_public_payload(array $file, bool $owner = false): array
     if ($remotePublicUrl === '' && $storageDriver === CONTENT_FILE_STORAGE_DOWNLOAD_HOST && $remoteRelativePath !== '' && content_download_host_is_enabled()) {
         $remotePublicUrl = content_download_host_public_url($remoteRelativePath);
     }
+    $unrestricted = (string) ($file['passwordHash'] ?? '') === '' && (string) ($file['expiresAt'] ?? '') === ''
+        && (int) ($file['downloadLimit'] ?? 0) === 0;
     $payload = [
         'id' => (string) ($file['id'] ?? ''),
         'token' => $token,
@@ -704,7 +742,8 @@ function content_file_public_payload(array $file, bool $owner = false): array
         'storageDriver' => $storageDriver,
         'publicUrl' => content_absolute_url(content_file_public_url($token)),
         'downloadUrl' => content_absolute_url(content_file_download_url($token)),
-        'directUrl' => $storageDriver === CONTENT_FILE_STORAGE_DOWNLOAD_HOST ? $remotePublicUrl : '',
+        // The host's own address knows no password, limit or expiry, so only unrestricted files show it publicly.
+        'directUrl' => $storageDriver === CONTENT_FILE_STORAGE_DOWNLOAD_HOST && ($owner || $unrestricted) ? $remotePublicUrl : '',
     ];
     if ($owner) {
         $payload['storedName'] = (string) ($file['storedName'] ?? '');

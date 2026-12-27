@@ -9,7 +9,9 @@ const HTML_UPLOADER_PUBLIC_PATH = '/html/p/';
 const HTML_UPLOADER_MAX_UPLOAD_BYTES = 1024 * 1024;
 const HTML_UPLOADER_DEFAULT_TTL_HOURS = 24;
 const HTML_UPLOADER_MAX_TTL_HOURS = 24 * 7;
-const HTML_UPLOADER_DAILY_UPLOAD_LIMIT = 12;
+// Per network, not per browser: a whole class can share one address.
+const HTML_UPLOADER_DAILY_UPLOAD_LIMIT = 40;
+const HTML_UPLOADER_KEEP_EXPIRED_DAYS = 30;
 
 function html_uploader_store_path(): string
 {
@@ -248,10 +250,8 @@ function html_uploader_mime_allowed(string $mime, string $extension): bool
 
 function html_uploader_client_key(): string
 {
-    $forwarded = trim((string) ($_SERVER['HTTP_X_FORWARDED_FOR'] ?? ''));
-    $ip = $forwarded !== '' ? trim(explode(',', $forwarded)[0]) : trim((string) ($_SERVER['REMOTE_ADDR'] ?? ''));
-    $agent = trim((string) ($_SERVER['HTTP_USER_AGENT'] ?? ''));
-    return hash('sha256', $ip . '|' . $agent);
+    // No proxy stands in front of the site, so request headers cannot say who is uploading.
+    return hash('sha256', trim((string) ($_SERVER['REMOTE_ADDR'] ?? '')));
 }
 
 function html_uploader_normalize_page_record(string $key, array $page): ?array
@@ -335,6 +335,26 @@ function html_uploader_recent_upload_count(array $store, string $uploaderKey, in
         $count++;
     }
     return $count;
+}
+
+/** Temporary pages last at most a week; free their files a month after the link has expired. */
+function html_uploader_release_expired_files(array &$store): int
+{
+    $before = time() - HTML_UPLOADER_KEEP_EXPIRED_DAYS * 86400;
+    $released = 0;
+    foreach (($store['pages'] ?? []) as $id => $page) {
+        $expiredAt = is_array($page) ? strtotime((string) ($page['expiresAt'] ?? '')) : false;
+        if ($expiredAt === false || $expiredAt > $before || (string) ($page['purgedAt'] ?? '') !== '') {
+            continue;
+        }
+        $path = html_uploader_page_path((string) ($page['storedName'] ?? ''));
+        if ($path !== '' && is_file($path) && !@unlink($path)) {
+            continue;
+        }
+        $store['pages'][$id]['purgedAt'] = dent_iso_now();
+        $released++;
+    }
+    return $released;
 }
 
 function html_uploader_store_uploaded_page(array $file, array $meta = []): array
