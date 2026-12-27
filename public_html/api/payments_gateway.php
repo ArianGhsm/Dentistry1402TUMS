@@ -484,20 +484,41 @@ function payments_gateway_start_payment(string $gateway, array $item, array $ord
     return payments_mock_start_payment($item, $order, $context);
 }
 
+/**
+ * The gateway gave no usable answer (timeout, broken response, missing configuration). It says nothing
+ * about the money, so callers must keep the order's current status and ask again later.
+ */
+function payments_gateway_inconclusive_result(string $gateway, string $error, ?array $raw = null): array
+{
+    return [
+        'success' => false,
+        'gateway' => $gateway,
+        'verified' => false,
+        'inconclusive' => true,
+        'status' => PAYMENTS_ORDER_STATUS_PENDING,
+        'refId' => '',
+        'error' => $error,
+        'raw' => $raw,
+    ];
+}
+
+/** Gateway answers are stored on the order; the raw body only repeats the decoded one. */
+function payments_gateway_compact_result(array $result): array
+{
+    foreach (['response', 'verifyResponse'] as $key) {
+        if (is_array($result['raw'][$key]['json'] ?? null) && array_key_exists('raw', $result['raw'][$key])) {
+            unset($result['raw'][$key]['raw']);
+        }
+    }
+    return $result;
+}
+
 function payments_gateway_verify_payment(string $gateway, array $order, array $context = []): array
 {
     $gateway = payments_gateway_clean($gateway);
     $record = $gateway !== '' ? payments_gateway_resolve_record($gateway) : null;
     if ($gateway === '' || $record === null || !payments_gateway_is_record_configured($record)) {
-        return [
-            'success' => false,
-            'gateway' => $gateway,
-            'verified' => false,
-            'status' => 'failed',
-            'refId' => '',
-            'error' => 'درگاه پرداخت سفارش معتبر نیست.',
-            'raw' => null,
-        ];
+        return payments_gateway_inconclusive_result($gateway, 'درگاه پرداخت سفارش معتبر نیست.');
     }
 
     $context['gatewayKey'] = $gateway;
@@ -699,14 +720,76 @@ function payments_zibal_verify_identity_matches(array $order, array $responsePay
 }
 
 /**
- * True when a gateway callback names a different authority/trackId than the one stored on the
- * order at checkout. Such a callback must never be verified or change the order.
+ * Every trackId/authority this order was ever sent to the gateway with, newest first. A bot checkout
+ * that renews its launch link keeps the earlier ones: someone may still pay on the older page.
+ *
+ * @return array<int,string>
+ */
+function payments_order_known_authorities(array $order): array
+{
+    $known = [trim((string) ($order['authority'] ?? ''))];
+    $snapshot = is_array($order['gateway_response_snapshot'] ?? null) ? $order['gateway_response_snapshot'] : [];
+    $history = is_array($snapshot['startHistory'] ?? null) ? $snapshot['startHistory'] : [];
+    foreach (array_reverse($history) as $entry) {
+        if (is_array($entry) && is_scalar($entry['authority'] ?? null)) {
+            $known[] = trim((string) $entry['authority']);
+        }
+    }
+    return array_values(array_unique(array_filter($known, static fn(string $value): bool => $value !== '')));
+}
+
+/**
+ * True when a gateway callback names an authority/trackId this order was never started with.
+ * Such a callback must never be verified or change the order.
  */
 function payments_callback_authority_conflicts(array $order, string $callbackAuthority): bool
 {
-    $stored = trim((string) ($order['authority'] ?? ''));
+    $known = payments_order_known_authorities($order);
     $callbackAuthority = trim($callbackAuthority);
-    return $stored !== '' && $callbackAuthority !== '' && !hash_equals($stored, $callbackAuthority);
+    return $known !== [] && $callbackAuthority !== '' && !in_array($callbackAuthority, $known, true);
+}
+
+/** Both fields that tie a Zibal payment to an order are present in the answer. */
+function payments_zibal_response_has_identity(array $responsePayload): bool
+{
+    $orderId = $responsePayload['orderId'] ?? ($responsePayload['order_id'] ?? '');
+    return is_int(filter_var($responsePayload['amount'] ?? null, FILTER_VALIDATE_INT))
+        && is_scalar($orderId) && trim((string) $orderId) !== '';
+}
+
+/**
+ * Read-only state of a trackId (POST /v1/inquiry). Unlike a repeated verify, it always carries amount,
+ * orderId and refNumber. status: 1 paid and verified, 2 paid but not verified yet, 3 cancelled by the payer,
+ * -1 waiting for payment, -2 internal error; the remaining documented codes are declined or returned payments.
+ *
+ * @return array{state:string,http:array}
+ */
+function payments_zibal_inquire(array $order, string $merchant, string $trackId, string $verifyUrl, int $timeoutSeconds): array
+{
+    $inquiryUrl = preg_replace('#/verify(/?)$#', '/inquiry$1', $verifyUrl, 1, $replaced) ?? '';
+    if ($replaced !== 1 || $inquiryUrl === '') {
+        return ['state' => 'unknown', 'http' => ['ok' => false, 'statusCode' => 0, 'raw' => null, 'json' => null, 'error' => 'inquiry-url-unavailable']];
+    }
+    $http = payments_gateway_http_post_json($inquiryUrl, ['merchant' => $merchant, 'trackId' => $trackId], $timeoutSeconds);
+    $answer = is_array($http['json'] ?? null) ? $http['json'] : [];
+    $state = 'unknown';
+    if ((bool) ($http['ok'] ?? false) && (int) ($answer['result'] ?? 0) === 100 && is_int($answer['status'] ?? null)) {
+        if (!payments_zibal_response_has_identity($answer)) {
+            $state = 'unknown';
+        } elseif (!payments_zibal_verify_identity_matches($order, $answer)) {
+            $state = 'mismatch';
+        } else {
+            $state = match ($answer['status']) {
+                1 => 'paid',
+                2 => 'paid-unverified',
+                3 => 'canceled',
+                -1 => 'waiting',
+                4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 18 => 'failed',
+                default => 'unknown',
+            };
+        }
+    }
+    return ['state' => $state, 'http' => $http];
 }
 
 function payments_zibal_verify_payment(array $order, array $context = []): array
@@ -751,13 +834,55 @@ function payments_zibal_verify_payment(array $order, array $context = []): array
         'trackId' => $trackId,
     ];
 
-    $httpResponse = payments_gateway_http_post_json($verifyUrl, $payload, 15);
+    $timeout = max(4, min(15, (int) ($context['timeoutSeconds'] ?? 15)));
+    $httpResponse = payments_gateway_http_post_json($verifyUrl, $payload, $timeout);
+    $verifyResponse = $httpResponse;
     $responsePayload = is_array($httpResponse['json'] ?? null) ? $httpResponse['json'] : [];
     $resultCode = abs((int) ($responsePayload['result'] ?? 0));
-    $refIdRaw = $responsePayload['refNumber'] ?? ($responsePayload['ref_number'] ?? '');
-    $refId = dent_clean_text(is_scalar($refIdRaw) ? (string) $refIdRaw : '', 120);
+    $raw = static function () use (&$httpResponse, &$verifyResponse, $payload): array {
+        $raw = ['request' => $payload, 'response' => $httpResponse];
+        if ($httpResponse !== $verifyResponse) {
+            $raw['verifyResponse'] = $verifyResponse;
+        }
+        return $raw;
+    };
 
-    if (in_array($resultCode, [100, 201], true) && !payments_zibal_verify_identity_matches($order, $responsePayload)) {
+    $verified = in_array($resultCode, [100, 201], true);
+    $matches = $verified && payments_zibal_verify_identity_matches($order, $responsePayload);
+    $state = '';
+    if ($matches && payments_zibal_response_has_identity($responsePayload)) {
+        $state = 'paid';
+    } elseif ($verified && payments_zibal_response_has_identity($responsePayload)) {
+        $state = 'mismatch';
+    } elseif ($resultCode === 203) {
+        $state = 'failed';
+    } else {
+        // "Already verified" without details, not paid (why?), or no usable answer at all: ask for the facts.
+        $inquiry = payments_zibal_inquire($order, $merchant, $trackId, $verifyUrl, min(10, $timeout));
+        $state = $inquiry['state'];
+        if ($state === 'paid-unverified') {
+            // Paid, but the first verify never reached Zibal: confirm it now or the money is returned.
+            $retry = payments_gateway_http_post_json($verifyUrl, $payload, $timeout);
+            $retryCode = abs((int) ($retry['json']['result'] ?? 0));
+            if (in_array($retryCode, [100, 201], true)) {
+                $verifyResponse = $retry;
+                $state = 'paid';
+            } else {
+                $state = 'unknown';
+            }
+        }
+        if ($verified && in_array($state, ['waiting', 'canceled'], true)) {
+            $state = 'unknown'; // The two answers contradict each other.
+        }
+        if ($state !== 'unknown') {
+            $httpResponse = $inquiry['http'];
+            $responsePayload = $httpResponse['json'];
+        } elseif ($resultCode === 202) {
+            $state = 'failed';
+        }
+    }
+
+    if ($state === 'mismatch') {
         // A verified trackId only pays for the order it was created for: same amount and orderId.
         return [
             'success' => false,
@@ -766,14 +891,14 @@ function payments_zibal_verify_payment(array $order, array $context = []): array
             'status' => PAYMENTS_ORDER_STATUS_FAILED,
             'refId' => '',
             'error' => 'مشخصات تراکنش زیبال با این سفارش یکسان نیست.',
-            'raw' => [
-                'request' => $payload,
-                'response' => $httpResponse,
-            ],
+            'raw' => $raw(),
         ];
     }
 
-    if (in_array($resultCode, [100, 201], true)) {
+    $refIdRaw = $responsePayload['refNumber'] ?? ($responsePayload['ref_number'] ?? '');
+    $refId = dent_clean_text(is_scalar($refIdRaw) ? (string) $refIdRaw : '', 120);
+
+    if ($state === 'paid') {
         if ($refId === '') {
             $refId = dent_clean_text((string) ($order['ref_id'] ?? ''), 120);
         }
@@ -788,35 +913,41 @@ function payments_zibal_verify_payment(array $order, array $context = []): array
             'status' => 'success',
             'refId' => $refId,
             'error' => '',
-            'raw' => [
-                'request' => $payload,
-                'response' => $httpResponse,
-            ],
+            'raw' => $raw(),
         ];
     }
 
-    $status = PAYMENTS_ORDER_STATUS_FAILED;
-    $zibalStatusCode = (int) ($responsePayload['status'] ?? 0);
-    if (in_array($zibalStatusCode, [3], true)) {
-        $status = PAYMENTS_ORDER_STATUS_CANCELED;
+    if ($state === 'unknown') {
+        return payments_gateway_inconclusive_result(
+            PAYMENTS_GATEWAY_ZIBAL,
+            'پاسخ درگاه برای این پرداخت هنوز روشن نیست.',
+            $raw()
+        );
     }
 
-    $errorMessage = trim((string) ($responsePayload['message'] ?? ''));
-    if ($errorMessage === '') {
-        $errorMessage = payments_zibal_error_message($resultCode);
+    if ($state === 'waiting') {
+        // The payer has not finished on the gateway page: not paid, but not over either.
+        return [
+            'success' => false,
+            'gateway' => PAYMENTS_GATEWAY_ZIBAL,
+            'verified' => false,
+            'status' => PAYMENTS_ORDER_STATUS_PENDING,
+            'refId' => '',
+            'error' => 'پرداخت در درگاه کامل نشده است.',
+            'raw' => $raw(),
+        ];
     }
 
     return [
         'success' => false,
         'gateway' => PAYMENTS_GATEWAY_ZIBAL,
         'verified' => false,
-        'status' => $status,
+        'status' => $state === 'canceled' ? PAYMENTS_ORDER_STATUS_CANCELED : PAYMENTS_ORDER_STATUS_FAILED,
         'refId' => $refId,
-        'error' => $errorMessage,
-        'raw' => [
-            'request' => $payload,
-            'response' => $httpResponse,
-        ],
+        'error' => $state === 'canceled'
+            ? 'پرداخت توسط پرداخت‌کننده لغو شد.'
+            : payments_zibal_error_message($resultCode === 203 ? 203 : 202),
+        'raw' => $raw(),
     ];
 }
 
@@ -978,14 +1109,18 @@ function payments_zarinpal_verify_payment(array $order, array $context = []): ar
         'authority' => $authority,
     ];
 
-    $httpResponse = payments_gateway_http_post_json($verifyUrl, $payload, 15);
+    $httpResponse = payments_gateway_http_post_json($verifyUrl, $payload, max(4, min(15, (int) ($context['timeoutSeconds'] ?? 15))));
     $responsePayload = is_array($httpResponse['json'] ?? null) ? $httpResponse['json'] : [];
     $data = is_array($responsePayload['data'] ?? null) ? $responsePayload['data'] : [];
     $errors = is_array($responsePayload['errors'] ?? null) ? $responsePayload['errors'] : [];
     $code = (int) ($data['code'] ?? ($errors['code'] ?? 0));
     $refId = trim((string) ($data['ref_id'] ?? ''));
 
-    if (in_array($code, [100, 101], true) && $refId !== '') {
+    // The amount is part of the Zarinpal verify request, so 100/101 already belong to this order.
+    if (in_array($code, [100, 101], true)) {
+        if ($refId === '') {
+            $refId = dent_clean_text((string) (($order['ref_id'] ?? '') ?: $authority), 120);
+        }
         return [
             'success' => true,
             'gateway' => PAYMENTS_GATEWAY_ZARINPAL,
@@ -1003,6 +1138,14 @@ function payments_zarinpal_verify_payment(array $order, array $context = []): ar
     $errorMessage = trim((string) ($errors['message'] ?? ''));
     if ($errorMessage === '') {
         $errorMessage = 'verify زرین‌پال موفق نبود.';
+    }
+
+    // Only the session answers (-50, -51, -53, -54, -55) say something about this payment.
+    if (!in_array($code, [-50, -51, -53, -54, -55], true)) {
+        return payments_gateway_inconclusive_result(PAYMENTS_GATEWAY_ZARINPAL, $errorMessage, [
+            'request' => $payload,
+            'response' => $httpResponse,
+        ]);
     }
 
     return [

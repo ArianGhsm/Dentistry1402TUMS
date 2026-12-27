@@ -149,6 +149,7 @@ section "Signed bot integration contracts"
 section "Zibal first-party payment handoff"
 "$PYTHON_BIN" scripts/test_voice_payment_transport.py || fail "test_voice_payment_transport.py"
 "$PYTHON_BIN" scripts/test_payment_handoff_http.py || fail "test_payment_handoff_http.py"
+"$PYTHON_BIN" scripts/test_payment_settlement_http.py || fail "test_payment_settlement_http.py"
 
 section "Result"
 if [ "$status" -eq 0 ]; then

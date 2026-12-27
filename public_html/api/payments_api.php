@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/auth_store.php';
 require_once __DIR__ . '/payments_store.php';
 require_once __DIR__ . '/payments_gateway.php';
+require_once __DIR__ . '/payments_reconcile.php';
 require_once __DIR__ . '/endosim_catalog.php';
 require_once __DIR__ . '/bot_store.php';
 
@@ -231,24 +232,6 @@ function payments_api_parse_extra_form_data($raw): array
     return payments_normalize_extra_form_data($decoded);
 }
 
-function payments_api_status_label(string $status): string
-{
-    if ($status === PAYMENTS_ORDER_STATUS_SUCCESS) {
-        return 'موفق';
-    }
-    if ($status === PAYMENTS_ORDER_STATUS_FAILED) {
-        return 'ناموفق';
-    }
-    if ($status === PAYMENTS_ORDER_STATUS_CANCELED) {
-        return 'لغو شده';
-    }
-    if ($status === PAYMENTS_ORDER_STATUS_EXPIRED) {
-        return 'منقضی شده';
-    }
-
-    return 'در انتظار';
-}
-
 function payments_api_item_status_message(array $state): string
 {
     $key = (string) ($state['key'] ?? '');
@@ -281,72 +264,6 @@ function payments_api_notifications_unread_count(array $notifications): int
     }
 
     return $count;
-}
-
-function payments_api_order_extra(array $order): array
-{
-    return is_array($order['extra_form_data'] ?? null) ? $order['extra_form_data'] : [];
-}
-
-function payments_api_order_source_key(array $order): string
-{
-    $extra = payments_api_order_extra($order);
-    $source = trim((string) ($extra['_source'] ?? ''));
-    if ($source === 'form_receipt_payment') {
-        return 'form_receipt';
-    }
-    if ($source === 'form_payment') {
-        return 'form_online';
-    }
-    if ($source === 'collection') {
-        return 'collection';
-    }
-    if ($source === 'cart') {
-        return 'cart';
-    }
-    if (trim((string) ($extra['form_id'] ?? '')) !== '') {
-        return (string) ($order['gateway'] ?? '') === 'receipt' ? 'form_receipt' : 'form_online';
-    }
-    if ((int) ($extra['collection_id'] ?? 0) > 0) {
-        return 'collection';
-    }
-    if ((int) ($order['item_id'] ?? 0) > 0 || payments_normalize_cart_order_items($order['cart_items'] ?? []) !== []) {
-        return 'catalog';
-    }
-    return 'other';
-}
-
-function payments_api_order_source_label(string $source): string
-{
-    if ($source === 'form_receipt') {
-        return 'فرم - رسید';
-    }
-    if ($source === 'form_online') {
-        return 'فرم - درگاه';
-    }
-    if ($source === 'collection') {
-        return 'جمع‌آوری هزینه';
-    }
-    if ($source === 'cart') {
-        return 'سبد خرید';
-    }
-    if ($source === 'catalog') {
-        return 'آیتم خرید';
-    }
-    return 'سایر';
-}
-
-function payments_api_order_method_key(array $order): string
-{
-    if ((string) ($order['gateway'] ?? '') === 'receipt' || payments_api_order_source_key($order) === 'form_receipt') {
-        return 'receipt';
-    }
-    return 'online';
-}
-
-function payments_api_order_method_label(string $method): string
-{
-    return $method === 'receipt' ? 'آپلود رسید' : 'درگاه آنلاین';
 }
 
 function payments_api_summary_bucket(array &$target, string $key, string $label, array $order, ?int $amountOverride = null): void
@@ -674,241 +591,6 @@ function payments_api_redirect_to_result(string $orderToken): void
 
     header('Location: ' . $target, true, 302);
     exit;
-}
-
-function payments_api_append_order_notification(
-    array &$store,
-    array $order,
-    ?array $item,
-    bool $success
-): array {
-    if ($success && dent_bot_payment_is_offer_order($order)) {
-        try {
-            dent_bot_queue_payment_success_deliveries($order);
-        } catch (Throwable $error) {
-            // Payment verification is authoritative and must never be rolled
-            // back because an auxiliary bot-delivery store is temporarily
-            // unavailable. The claim action idempotently backfills this intent.
-            error_log('Bot payment success delivery deferred: ' . get_class($error));
-        }
-    }
-    $orderId = (int) ($order['id'] ?? 0);
-    $type = $success ? PAYMENTS_NOTIFICATION_TYPE_ORDER_SUCCESS : PAYMENTS_NOTIFICATION_TYPE_ORDER_FAILED;
-    $title = $success ? 'پرداخت موفق جدید' : 'پرداخت ناموفق یا لغوشده';
-    $cartItems = payments_normalize_cart_order_items($order['cart_items'] ?? []);
-    $itemTitle = $item ? (string) ($item['title'] ?? '') : '';
-    if ($itemTitle === '' && $cartItems !== []) {
-        $itemTitle = 'سبد خرید (' . count($cartItems) . ' آیتم)';
-    }
-    if ($itemTitle === '') {
-        $itemTitle = 'آیتم نامشخص';
-    }
-    $payerName = (string) ($order['payer_name'] ?? 'کاربر');
-    $amount = number_format(max(0, (int) ($order['amount'] ?? 0)));
-    $statusLabel = payments_api_status_label((string) ($order['status'] ?? ''));
-
-    $body = sprintf(
-        '%s | %s | %s ریال | وضعیت: %s',
-        $itemTitle,
-        $payerName,
-        $amount,
-        $statusLabel
-    );
-
-    return payments_append_notification($store, $type, $title, $body, $orderId);
-}
-
-function payments_api_trigger_notification_hook(array $notification, array $order, ?array $item): void
-{
-    $webhook = trim((string) getenv('DENT_PAYMENT_NOTIFICATION_WEBHOOK'));
-    if ($webhook === '') {
-        return;
-    }
-
-    $payload = [
-        'event' => 'payment-notification',
-        'notification' => $notification,
-        'order' => payments_owner_order_payload($order, $item),
-        'item' => $item ? payments_owner_item_payload($item) : null,
-    ];
-
-    payments_gateway_http_post_json($webhook, $payload, 8);
-}
-
-function payments_api_order_reconcile_due(array $order, int $now, int $minAgeSeconds, int $cooldownSeconds): bool
-{
-    if ((string) ($order['status'] ?? '') !== PAYMENTS_ORDER_STATUS_PENDING) {
-        return false;
-    }
-    if (payments_api_order_method_key($order) === 'receipt') {
-        return false;
-    }
-    if (max(0, (int) ($order['amount'] ?? 0)) <= 0) {
-        return false;
-    }
-    if (trim((string) ($order['authority'] ?? '')) === '') {
-        return false;
-    }
-
-    $createdAt = payments_timestamp_or_null((string) ($order['created_at'] ?? ''));
-    if ($createdAt !== null && $minAgeSeconds > 0 && ($now - $createdAt) < $minAgeSeconds) {
-        return false;
-    }
-
-    $snapshot = is_array($order['gateway_response_snapshot'] ?? null) ? $order['gateway_response_snapshot'] : [];
-    $auto = is_array($snapshot['auto_reconcile'] ?? null) ? $snapshot['auto_reconcile'] : [];
-    $lastAt = payments_timestamp_or_null((string) ($auto['at'] ?? ''));
-    if ($lastAt !== null && $cooldownSeconds > 0 && ($now - $lastAt) < $cooldownSeconds) {
-        return false;
-    }
-
-    return true;
-}
-
-function payments_api_reconcile_pending_orders(array $options = []): array
-{
-    $limit = max(1, min(60, (int) ($options['limit'] ?? 12)));
-    $minAgeSeconds = max(0, (int) ($options['minAgeSeconds'] ?? 45));
-    $cooldownSeconds = max(0, (int) ($options['cooldownSeconds'] ?? 240));
-    $now = time();
-    $store = payments_read_store();
-    $candidates = [];
-
-    foreach (($store['orders'] ?? []) as $order) {
-        if (!is_array($order) || !payments_api_order_reconcile_due($order, $now, $minAgeSeconds, $cooldownSeconds)) {
-            continue;
-        }
-        $candidates[] = [
-            'id' => (int) ($order['id'] ?? 0),
-            'gateway' => (string) ($order['gateway'] ?? ''),
-            'authority' => dent_clean_text((string) ($order['authority'] ?? ''), 120),
-            'order' => $order,
-        ];
-        if (count($candidates) >= $limit) {
-            break;
-        }
-    }
-
-    $result = [
-        'checked' => 0,
-        'verified' => 0,
-        'changed' => 0,
-        'stillPending' => 0,
-        'errors' => 0,
-    ];
-
-    foreach ($candidates as $candidate) {
-        $orderId = (int) ($candidate['id'] ?? 0);
-        $authority = (string) ($candidate['authority'] ?? '');
-        $gateway = (string) ($candidate['gateway'] ?? '');
-        $order = is_array($candidate['order'] ?? null) ? $candidate['order'] : [];
-        if ($orderId <= 0 || $authority === '' || $order === []) {
-            continue;
-        }
-
-        $result['checked']++;
-        try {
-            $verifyResult = payments_gateway_verify_payment($gateway, $order, [
-                'authority' => $authority,
-                'trackId' => $authority,
-                'status' => 'ok',
-                'autoReconcile' => true,
-            ]);
-            payments_log_gateway_event('auto-reconcile-request', [
-                'orderId' => $orderId,
-                'gateway' => $gateway,
-                'result' => $verifyResult,
-            ]);
-        } catch (Throwable $error) {
-            $result['errors']++;
-            payments_log_gateway_event('auto-reconcile-error', [
-                'orderId' => $orderId,
-                'gateway' => $gateway,
-                'error' => $error->getMessage(),
-            ]);
-            continue;
-        }
-
-        $payload = payments_with_store_lock(static function (array &$store) use ($orderId, $authority, $verifyResult): array {
-            $orderIndex = payments_find_order_index_by_id($store, $orderId);
-            if ($orderIndex < 0 || !is_array($store['orders'][$orderIndex] ?? null)) {
-                return ['applied' => false];
-            }
-
-            $current = $store['orders'][$orderIndex];
-            if ((string) ($current['status'] ?? '') !== PAYMENTS_ORDER_STATUS_PENDING) {
-                return ['applied' => false, 'status' => (string) ($current['status'] ?? '')];
-            }
-
-            $currentAuthority = dent_clean_text((string) ($current['authority'] ?? ''), 120);
-            if ($currentAuthority !== '' && $currentAuthority !== $authority) {
-                return ['applied' => false, 'status' => (string) ($current['status'] ?? '')];
-            }
-            if ($currentAuthority === '') {
-                $current['authority'] = $authority;
-            }
-
-            $previousStatus = (string) ($current['status'] ?? PAYMENTS_ORDER_STATUS_PENDING);
-            $snapshot = is_array($current['gateway_response_snapshot'] ?? null) ? $current['gateway_response_snapshot'] : [];
-            $snapshot['auto_reconcile'] = [
-                'authority' => $authority,
-                'at' => dent_iso_now(),
-                'result' => $verifyResult,
-            ];
-
-            if ((bool) ($verifyResult['verified'] ?? false)) {
-                $current['status'] = PAYMENTS_ORDER_STATUS_SUCCESS;
-                $current['ref_id'] = dent_clean_text((string) ($verifyResult['refId'] ?? ''), 120);
-                if ((string) ($current['paid_at'] ?? '') === '') {
-                    $current['paid_at'] = dent_iso_now();
-                }
-                $current['verified_at'] = dent_iso_now();
-            }
-
-            $current['gateway_response_snapshot'] = $snapshot;
-            $store['orders'][$orderIndex] = $current;
-
-            $item = null;
-            $itemIndex = payments_find_item_index_by_id($store, (int) ($current['item_id'] ?? 0));
-            if ($itemIndex >= 0) {
-                $item = $store['items'][$itemIndex];
-            }
-
-            $notification = null;
-            if ($previousStatus !== (string) ($current['status'] ?? '') && (string) ($current['status'] ?? '') === PAYMENTS_ORDER_STATUS_SUCCESS) {
-                $notification = payments_api_append_order_notification($store, $current, is_array($item) ? $item : null, true);
-            }
-
-            return [
-                'applied' => true,
-                'verified' => (string) ($current['status'] ?? '') === PAYMENTS_ORDER_STATUS_SUCCESS,
-                'changed' => $previousStatus !== (string) ($current['status'] ?? ''),
-                'status' => (string) ($current['status'] ?? ''),
-                'order' => $current,
-                'item' => $item,
-                'notification' => $notification,
-            ];
-        });
-
-        if ((bool) ($payload['verified'] ?? false)) {
-            $result['verified']++;
-        }
-        if ((bool) ($payload['changed'] ?? false)) {
-            $result['changed']++;
-        }
-        if ((string) ($payload['status'] ?? '') === PAYMENTS_ORDER_STATUS_PENDING) {
-            $result['stillPending']++;
-        }
-        if (is_array($payload['notification'] ?? null) && is_array($payload['order'] ?? null)) {
-            payments_api_trigger_notification_hook(
-                $payload['notification'],
-                $payload['order'],
-                is_array($payload['item'] ?? null) ? $payload['item'] : null
-            );
-        }
-    }
-
-    return $result;
 }
 
 function payments_api_checkout_gateways_payload(): array
@@ -1721,10 +1403,11 @@ if ($action === 'quoteCollection') {
         dent_error('نیاز به ورود به حساب کاربری است.', 401, ['loggedOut' => true]);
     }
 
+    // Same rule as createCollectionOrder, so the quoted price is the charged one: the account number comes first.
     $payerDefaults = payments_api_collection_payer_defaults($user);
-    $payerStudentNumber = dent_normalize_student_number((string) ($_POST['payerStudentNumber'] ?? ''));
+    $payerStudentNumber = dent_normalize_student_number((string) ($payerDefaults['studentNumber'] ?? ''));
     if ($payerStudentNumber === '') {
-        $payerStudentNumber = dent_normalize_student_number((string) ($payerDefaults['studentNumber'] ?? ''));
+        $payerStudentNumber = dent_normalize_student_number((string) ($_POST['payerStudentNumber'] ?? ''));
     }
 
     try {
@@ -2553,133 +2236,37 @@ if ($action === 'callback') {
     }
 
     $canceledStatuses = ['nok', 'cancel', 'canceled', 'cancelled', 'failed'];
-    if (in_array($gatewayStatusLower, $canceledStatuses, true) && $authority === '') {
-        payments_with_store_lock(static function (array &$store) use ($orderToken, $gatewayStatus, $authority): void {
-            $orderIndex = payments_find_order_index_by_token($store, $orderToken);
-            if ($orderIndex < 0) {
-                return;
-            }
-
-            $current = $store['orders'][$orderIndex];
-            if ((string) ($current['status'] ?? '') === PAYMENTS_ORDER_STATUS_PENDING) {
-                $current['status'] = PAYMENTS_ORDER_STATUS_CANCELED;
-            }
-
-            if ($authority !== '' && (string) ($current['authority'] ?? '') === '') {
-                $current['authority'] = $authority;
-            }
-
-            $snapshot = is_array($current['gateway_response_snapshot'] ?? null) ? $current['gateway_response_snapshot'] : [];
-            $snapshot['callback'] = [
-                'authority' => $authority,
-                'status' => $gatewayStatus,
-                'at' => dent_iso_now(),
-            ];
-            $current['gateway_response_snapshot'] = $snapshot;
-            $store['orders'][$orderIndex] = $current;
-
-            $item = null;
-            $itemIndex = payments_find_item_index_by_id($store, (int) ($current['item_id'] ?? 0));
-            if ($itemIndex >= 0) {
-                $item = $store['items'][$itemIndex];
-            }
-            payments_api_append_order_notification($store, $current, $item, false);
-        });
-
-        payments_api_redirect_to_result($orderToken);
-    }
-
-    $verifyResult = payments_gateway_verify_payment($orderGateway, $order, [
-        'authority' => $authority,
-        'trackId' => $zibalTrackId !== '' ? $zibalTrackId : $authority,
-        'status' => $gatewayStatusLower !== '' ? $gatewayStatusLower : 'ok',
-    ]);
-
-    payments_log_gateway_event('verify-request', [
-        'orderId' => (int) ($order['id'] ?? 0),
-        'gateway' => (string) ($order['gateway'] ?? ''),
-        'result' => $verifyResult,
-    ]);
-
-    $hookPayload = payments_with_store_lock(static function (array &$store) use ($orderToken, $authority, $gatewayStatus, $verifyResult): array {
-        $orderIndex = payments_find_order_index_by_token($store, $orderToken);
-        if ($orderIndex < 0) {
-            return [];
-        }
-
-        $current = $store['orders'][$orderIndex];
-        $previousStatus = (string) ($current['status'] ?? PAYMENTS_ORDER_STATUS_PENDING);
-        if ($previousStatus === PAYMENTS_ORDER_STATUS_SUCCESS) {
-            return [];
-        }
-
-        if (payments_callback_authority_conflicts($current, $authority)) {
-            // The order got another trackId meanwhile; this verify result is not for it.
-            return [];
-        }
-        if ($authority !== '' && (string) ($current['authority'] ?? '') === '') {
-            $current['authority'] = $authority;
-        }
-
-        if ((bool) ($verifyResult['verified'] ?? false)) {
-            $current['status'] = PAYMENTS_ORDER_STATUS_SUCCESS;
-            $current['ref_id'] = dent_clean_text((string) ($verifyResult['refId'] ?? ''), 120);
-            if ((string) ($current['paid_at'] ?? '') === '') {
-                $current['paid_at'] = dent_iso_now();
-            }
-            $current['verified_at'] = dent_iso_now();
-        } else {
-            $nextStatus = (string) ($verifyResult['status'] ?? PAYMENTS_ORDER_STATUS_FAILED);
-            if (!in_array(
-                $nextStatus,
-                [PAYMENTS_ORDER_STATUS_FAILED, PAYMENTS_ORDER_STATUS_CANCELED, PAYMENTS_ORDER_STATUS_EXPIRED, PAYMENTS_ORDER_STATUS_PENDING],
-                true
-            )) {
-                $nextStatus = PAYMENTS_ORDER_STATUS_FAILED;
-            }
-            $current['status'] = $nextStatus;
-        }
-
-        $snapshot = is_array($current['gateway_response_snapshot'] ?? null) ? $current['gateway_response_snapshot'] : [];
-        $snapshot['callback'] = [
-            'authority' => $authority,
-            'status' => $gatewayStatus,
-            'at' => dent_iso_now(),
+    $payerCanceled = in_array($gatewayStatusLower, $canceledStatuses, true);
+    if ($payerCanceled && $authority === '') {
+        // Nothing was ever started at a gateway, so there is nothing to ask.
+        $verifyResult = [
+            'success' => false,
+            'verified' => false,
+            'status' => PAYMENTS_ORDER_STATUS_CANCELED,
+            'refId' => '',
+            'error' => 'پرداخت انجام نشد.',
+            'raw' => null,
         ];
-        $snapshot['verify'] = $verifyResult;
-        $current['gateway_response_snapshot'] = $snapshot;
-        $store['orders'][$orderIndex] = $current;
-
-        if ($previousStatus !== (string) ($current['status'] ?? '')) {
-            $item = null;
-            $itemIndex = payments_find_item_index_by_id($store, (int) ($current['item_id'] ?? 0));
-            if ($itemIndex >= 0) {
-                $item = $store['items'][$itemIndex];
-            }
-            $notification = payments_api_append_order_notification(
-                $store,
-                $current,
-                $item,
-                (string) ($current['status'] ?? '') === PAYMENTS_ORDER_STATUS_SUCCESS
-            );
-
-            return [
-                'order' => $current,
-                'item' => $item,
-                'notification' => $notification,
-            ];
-        }
-
-        return [];
-    });
-
-    if (is_array($hookPayload['notification'] ?? null) && is_array($hookPayload['order'] ?? null)) {
-        payments_api_trigger_notification_hook(
-            $hookPayload['notification'],
-            $hookPayload['order'],
-            is_array($hookPayload['item'] ?? null) ? $hookPayload['item'] : null
-        );
+    } else {
+        $verifyResult = payments_gateway_verify_payment($orderGateway, $order, [
+            'authority' => $authority,
+            'trackId' => $authority,
+            'status' => $gatewayStatusLower !== '' ? $gatewayStatusLower : 'ok',
+        ]);
+        payments_log_gateway_event('verify-request', [
+            'orderId' => (int) ($order['id'] ?? 0),
+            'gateway' => (string) ($order['gateway'] ?? ''),
+            'result' => $verifyResult,
+        ]);
+        payments_order_check_remember($order, $authority, $verifyResult);
     }
+
+    payments_order_settle((int) ($order['id'] ?? 0), $authority, $verifyResult, 'verify', [
+        'mayClose' => true,
+        // Back from the gateway page without a payment: that attempt is over.
+        'waitingStatus' => $payerCanceled ? PAYMENTS_ORDER_STATUS_CANCELED : PAYMENTS_ORDER_STATUS_FAILED,
+        'record' => ['callback' => ['authority' => $authority, 'status' => $gatewayStatus, 'at' => dent_iso_now()]],
+    ]);
 
     payments_api_redirect_to_result($orderToken);
 }
@@ -2708,73 +2295,8 @@ if ($action === 'publicOrderResult') {
         dent_error('دسترسی به نتیجه این پرداخت مجاز نیست.', 403);
     }
 
-    $authority = dent_clean_text((string) ($order['authority'] ?? ''), 120);
-    if ((string) ($order['status'] ?? '') !== PAYMENTS_ORDER_STATUS_SUCCESS && $authority !== '') {
-        $verifyResult = payments_gateway_verify_payment((string) ($order['gateway'] ?? ''), $order, [
-            'authority' => $authority,
-            'trackId' => $authority,
-            'status' => 'ok',
-            'publicResult' => true,
-        ]);
-        payments_log_gateway_event('public-result-verify', [
-            'orderId' => (int) ($order['id'] ?? 0),
-            'gateway' => (string) ($order['gateway'] ?? ''),
-            'result' => $verifyResult,
-        ]);
-
-        $payload = payments_with_store_lock(static function (array &$store) use ($orderToken, $authority, $verifyResult): array {
-            $orderIndex = payments_find_order_index_by_token($store, $orderToken);
-            if ($orderIndex < 0 || !is_array($store['orders'][$orderIndex] ?? null)) {
-                return [];
-            }
-            $current = $store['orders'][$orderIndex];
-            $previousStatus = (string) ($current['status'] ?? PAYMENTS_ORDER_STATUS_PENDING);
-
-            $snapshot = is_array($current['gateway_response_snapshot'] ?? null) ? $current['gateway_response_snapshot'] : [];
-            $snapshot['public_result_verify'] = [
-                'authority' => $authority,
-                'at' => dent_iso_now(),
-                'result' => $verifyResult,
-            ];
-            $current['gateway_response_snapshot'] = $snapshot;
-
-            if ((bool) ($verifyResult['verified'] ?? false)) {
-                $current['status'] = PAYMENTS_ORDER_STATUS_SUCCESS;
-                $current['ref_id'] = dent_clean_text((string) ($verifyResult['refId'] ?? ''), 120);
-                if ((string) ($current['paid_at'] ?? '') === '') {
-                    $current['paid_at'] = dent_iso_now();
-                }
-                $current['verified_at'] = dent_iso_now();
-            }
-
-            $store['orders'][$orderIndex] = $current;
-            $item = null;
-            $itemIndex = payments_find_item_index_by_id($store, (int) ($current['item_id'] ?? 0));
-            if ($itemIndex >= 0) {
-                $item = $store['items'][$itemIndex];
-            }
-            $notification = null;
-            if ($previousStatus !== (string) ($current['status'] ?? '') && (string) ($current['status'] ?? '') === PAYMENTS_ORDER_STATUS_SUCCESS) {
-                $notification = payments_api_append_order_notification($store, $current, is_array($item) ? $item : null, true);
-            }
-
-            return [
-                'order' => $current,
-                'item' => $item,
-                'notification' => $notification,
-            ];
-        });
-
-        if (is_array($payload['notification'] ?? null) && is_array($payload['order'] ?? null)) {
-            payments_api_trigger_notification_hook(
-                $payload['notification'],
-                $payload['order'],
-                is_array($payload['item'] ?? null) ? $payload['item'] : null
-            );
-        }
-        if (is_array($payload['order'] ?? null)) {
-            $order = $payload['order'];
-        }
+    if ((string) ($order['status'] ?? '') !== PAYMENTS_ORDER_STATUS_SUCCESS && !payments_order_checked_recently($order)) {
+        $order = payments_order_ask_gateway($order, 'public_result_verify', ['timeoutSeconds' => 8]);
     }
 
     $item = null;
@@ -2818,9 +2340,9 @@ if ($action === 'ownerDashboard') {
     dent_require_owner();
 
     $reconciliation = payments_api_reconcile_pending_orders([
-        'limit' => 8,
+        'limit' => 3,
         'minAgeSeconds' => 45,
-        'cooldownSeconds' => 240,
+        'timeoutSeconds' => 6,
     ]);
     $store = payments_read_store();
     $itemById = [];
@@ -3630,6 +3152,9 @@ if ($action === 'ownerReconcileOrders') {
         'limit' => $limit,
         'minAgeSeconds' => 0,
         'cooldownSeconds' => 0,
+        'maxAgeSeconds' => 30 * 86400,
+        'includeUnclearFailed' => true,
+        'timeoutSeconds' => 8,
     ]);
 
     dent_json_response([
@@ -3745,88 +3270,18 @@ if ($action === 'ownerVerifyOrder') {
         dent_error('برای بازبینی درگاه، authority یا trackId در سفارش ثبت نشده است.', 422);
     }
 
-    $verifyResult = payments_gateway_verify_payment((string) ($order['gateway'] ?? ''), $order, [
-        'authority' => $authority,
-        'trackId' => $authority,
-        'status' => 'ok',
-        'manual' => true,
-    ]);
-    payments_log_gateway_event('manual-verify-request', [
-        'orderId' => $orderId,
-        'gateway' => (string) ($order['gateway'] ?? ''),
-        'result' => $verifyResult,
-    ]);
-
-    $payload = payments_with_store_lock(static function (array &$store) use ($orderId, $authority, $verifyResult): array {
-        $orderIndex = payments_find_order_index_by_id($store, $orderId);
-        if ($orderIndex < 0) {
-            return [];
-        }
-        $current = $store['orders'][$orderIndex];
-        $previousStatus = (string) ($current['status'] ?? PAYMENTS_ORDER_STATUS_PENDING);
-
-        if ((bool) ($verifyResult['verified'] ?? false)) {
-            $current['status'] = PAYMENTS_ORDER_STATUS_SUCCESS;
-            $current['ref_id'] = dent_clean_text((string) ($verifyResult['refId'] ?? ''), 120);
-            if ((string) ($current['paid_at'] ?? '') === '') {
-                $current['paid_at'] = dent_iso_now();
-            }
-            $current['verified_at'] = dent_iso_now();
-        } else {
-            $nextStatus = (string) ($verifyResult['status'] ?? PAYMENTS_ORDER_STATUS_FAILED);
-            if (!in_array($nextStatus, [PAYMENTS_ORDER_STATUS_PENDING, PAYMENTS_ORDER_STATUS_FAILED, PAYMENTS_ORDER_STATUS_CANCELED, PAYMENTS_ORDER_STATUS_EXPIRED], true)) {
-                $nextStatus = PAYMENTS_ORDER_STATUS_FAILED;
-            }
-            $current['status'] = $nextStatus;
-        }
-
-        $snapshot = is_array($current['gateway_response_snapshot'] ?? null) ? $current['gateway_response_snapshot'] : [];
-        $snapshot['manual_verify'] = [
-            'authority' => $authority,
-            'at' => dent_iso_now(),
-            'result' => $verifyResult,
-        ];
-        $current['gateway_response_snapshot'] = $snapshot;
-        $store['orders'][$orderIndex] = $current;
-
-        $item = null;
-        $itemIndex = payments_find_item_index_by_id($store, (int) ($current['item_id'] ?? 0));
-        if ($itemIndex >= 0) {
-            $item = $store['items'][$itemIndex];
-        }
-        $notification = null;
-        if ($previousStatus !== (string) ($current['status'] ?? '')) {
-            $notification = payments_api_append_order_notification(
-                $store,
-                $current,
-                is_array($item) ? $item : null,
-                (string) ($current['status'] ?? '') === PAYMENTS_ORDER_STATUS_SUCCESS
-            );
-        }
-
-        return [
-            'order' => $current,
-            'item' => $item,
-            'notification' => $notification,
-        ];
-    });
-
-    if (is_array($payload['notification'] ?? null) && is_array($payload['order'] ?? null)) {
-        payments_api_trigger_notification_hook(
-            $payload['notification'],
-            $payload['order'],
-            is_array($payload['item'] ?? null) ? $payload['item'] : null
-        );
-    }
-
-    $updatedOrder = is_array($payload['order'] ?? null) ? $payload['order'] : $order;
+    $verifyResult = [];
+    $updatedOrder = payments_order_ask_gateway($order, 'manual_verify', ['mayClose' => true], $verifyResult);
+    $itemIndex = payments_find_item_index_by_id($store, (int) ($updatedOrder['item_id'] ?? 0));
     dent_json_response([
         'success' => true,
-        'order' => payments_owner_order_payload($updatedOrder, is_array($payload['item'] ?? null) ? $payload['item'] : null),
+        'order' => payments_owner_order_payload($updatedOrder, $itemIndex >= 0 ? $store['items'][$itemIndex] : null),
         'verify' => $verifyResult,
         'message' => (string) ($updatedOrder['status'] ?? '') === PAYMENTS_ORDER_STATUS_SUCCESS
             ? 'پرداخت با بازبینی درگاه تایید شد.'
-            : 'بازبینی درگاه انجام شد؛ پرداخت هنوز تایید نشده است.',
+            : (!empty($verifyResult['inconclusive'])
+                ? 'درگاه پاسخ روشنی نداد؛ وضعیت سفارش تغییر نکرد. چند دقیقه دیگر دوباره بازبینی کنید.'
+                : 'بازبینی درگاه انجام شد؛ برای این سفارش پرداختی تایید نشده است.'),
     ]);
 }
 

@@ -62,6 +62,7 @@ Layout ثابت production:
 | `send-bale-database-backup.py` + unit/timer | ارسال دیتابیس‌های snapshotشده به Bale مالک، بدون فایل‌های حجیم و secret |
 | `restore-drill.sh` + unit/timer | restore آزمایشی، isolated و بدون mutation روی live runtime |
 | `session-clean.sh` + unit/timer | پاک‌سازی sessionهای PHP مطابق `session.gc_maxlifetime` |
+| `dentistry1402-payment-reconcile` unit/timer | هر ۵ دقیقه استعلام پرداخت‌های ناتمام از درگاه با `api/payments_reconcile_cli.php`؛ نصبش دستی و جدا از deploy است |
 | `housekeeping.sh` + unit/timer | retention امن releaseهای وب، Telegram و Bale |
 | `verify-site.sh` | syntax/service/data/live-health verification |
 | `certbot-reload-nginx.sh` | validate و reload Nginx پس از renewal |
