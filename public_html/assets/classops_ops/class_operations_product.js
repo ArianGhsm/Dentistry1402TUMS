@@ -113,7 +113,7 @@
         var head = make("div", "classops-digest-view__head");
         var headingCopy = make("div", "classops-digest-view__heading");
         headingCopy.appendChild(make("span", "classops-readable__eyebrow", weekly ? "نمای هفتگی" : "برنامه فردا"));
-        headingCopy.appendChild(make("h4", "classops-readable__title", weekly ? "هفته پیش رو" : "فردا"));
+        headingCopy.appendChild(make("h4", "classops-readable__title", weekly ? "هفتهٔ آینده" : "فردا"));
         var windowData = digest && digest.window || {};
         var range = "";
         if (weekly) {
@@ -356,7 +356,7 @@
                 var output = $("classops-student-digest");
                 if (!output) return;
                 output.hidden = false;
-                renderFacts(output, kind === "weekly" ? "هفته پیش رو" : "فردا", [], "در حال آماده‌سازی…", "loading");
+                renderFacts(output, kind === "weekly" ? "هفتهٔ آینده" : "فردا", [], "در حال آماده‌سازی…", "loading");
                 try {
                     var result = await client.request(kind === "tomorrow" ? "tomorrow-summary" : "weekly-digest");
                     renderDigest(output, result && result.digest || {}, kind);

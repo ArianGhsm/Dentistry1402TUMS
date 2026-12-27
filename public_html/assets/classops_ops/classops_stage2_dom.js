@@ -602,7 +602,7 @@
                 if (window.ClassOperationsProduct && typeof window.ClassOperationsProduct.renderDigest === 'function') {
                     window.ClassOperationsProduct.renderDigest(output, digest, kind);
                 } else {
-                    renderFacts(output, kind === 'weekly' ? 'هفته پیش رو' : 'فردا', [], digest.empty ? 'موردی ثبت نشده است.' : 'خلاصه آماده است.');
+                    renderFacts(output, kind === 'weekly' ? 'هفتهٔ آینده' : 'فردا', [], digest.empty ? 'موردی ثبت نشده است.' : 'خلاصه آماده است.');
                 }
             } catch (error) {
                 renderFacts(output, 'خلاصه در دسترس نیست', [], safeError(error, 'خلاصه این بازه دریافت نشد.'), 'error');
