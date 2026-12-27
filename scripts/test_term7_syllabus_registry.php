@@ -215,7 +215,7 @@ syllabus_assert(
 );
 $orthVirtual16 = classops_term7_syllabus_enrich_events([
     syllabus_event('orthodontics-theory-1', 'ارتودنسی نظری ۱', 'آمفی‌تئاتر ۹۰', '12:40', '13:40'),
-], '1405/10/06');
+], '1405/10/07');
 syllabus_assert(
     count($orthVirtual16) === 1
         && ($orthVirtual16[0]['sessionNumber'] ?? null) === 16

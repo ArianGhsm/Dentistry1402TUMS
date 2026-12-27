@@ -7,7 +7,7 @@ require_once __DIR__ . '/academic_term7_practical_calendar.php';
 
 // Owner-confirmed changes to individual theory occurrences are keyed by their
 // original syllabus date; the PDF-derived source date remains intact.
-const CLASSOPS_TERM7_SYLLABUS_VERSION = '1405-1406-1.corrected.21';
+const CLASSOPS_TERM7_SYLLABUS_VERSION = '1405-1406-1.corrected.22';
 
 function classops_term7_syllabus_theory_date_moves(): array
 {
@@ -27,6 +27,13 @@ function classops_term7_syllabus_theory_date_moves(): array
             'to' => '1405/09/23',
             'timeConfirmed' => true,
             'reason' => 'جلسه دکتر بهرامی که از چهارشنبه ۱۸ آذر به دوشنبه ۱۶ آذر منتقل شده بود برگزار نشد و به دوشنبه ۲۳ آذر منتقل شد، طبق اعلام نماینده کلاس',
+        ],
+        // The official PDF dates this session on a Sunday; the class is on Mondays.
+        'orthodontics-theory-1|1405/10/06|16' => [
+            'to' => '1405/10/07',
+            'timeConfirmed' => true,
+            'reuseExistingSlot' => true,
+            'reason' => 'اصلاح تاریخ جلسه پایانی ارتودنسی نظری ۱ با دکتر تنباکوچی از یکشنبه ۶ دی به دوشنبه ۷ دی ساعت ۱۲:۴۰–۱۳:۴۰، طبق اعلام مدیر سایت',
         ],
     ];
 }
