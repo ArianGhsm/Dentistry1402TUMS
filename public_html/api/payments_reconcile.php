@@ -156,12 +156,18 @@ function payments_order_check_path(array $order): string
     return dent_storage_path('payments/checks/' . max(0, (int) ($order['id'] ?? 0)) . '.json');
 }
 
-function payments_order_check_remember(array $order, string $authority, array $verifyResult): void
+function payments_gateway_answer_closes_attempt(array $answer): bool
+{
+    return empty($answer['inconclusive']) && empty($answer['verified'])
+        && (string) ($answer['status'] ?? '') !== PAYMENTS_ORDER_STATUS_PENDING;
+}
+
+/** $openAttempt: another launch page of this order can still be paid, so the order is asked about again. */
+function payments_order_check_remember(array $order, string $authority, array $verifyResult, bool $openAttempt = false): void
 {
     $path = payments_order_check_path($order);
     dent_ensure_directory(dirname($path));
-    $closed = empty($verifyResult['inconclusive']) && empty($verifyResult['verified'])
-        && (string) ($verifyResult['status'] ?? '') !== PAYMENTS_ORDER_STATUS_PENDING;
+    $closed = !$openAttempt && payments_gateway_answer_closes_attempt($verifyResult);
     @file_put_contents($path, json_encode(['at' => time(), 'authority' => $authority, 'closed' => $closed]), LOCK_EX);
 }
 
@@ -325,6 +331,7 @@ function payments_order_ask_gateway(array $order, string $snapshotKey, array $op
     $decidingAuthority = $authorities[0];
     $verifyResult = null;
     $unclearInRow = 0;
+    $openAttempt = false;
     foreach ($authorities as $position => $authority) {
         $answer = payments_gateway_verify_payment((string) ($order['gateway'] ?? ''), $order, [
             'authority' => $authority,
@@ -343,12 +350,13 @@ function payments_order_ask_gateway(array $order, string $snapshotKey, array $op
             $verifyResult = $answer;
             $decidingAuthority = $authority;
         }
+        $openAttempt = $openAttempt || !payments_gateway_answer_closes_attempt($answer);
         $unclearInRow = !empty($answer['inconclusive']) ? $unclearInRow + 1 : 0;
         if ($verified || $unclearInRow >= 2) {
             break; // Paid, or the gateway is not answering: an unclear result closes nothing and is asked again.
         }
     }
-    payments_order_check_remember($order, $decidingAuthority, $verifyResult);
+    payments_order_check_remember($order, $decidingAuthority, $verifyResult, $openAttempt);
 
     if (empty($verifyResult['verified'])) {
         $mayClose = (bool) ($options['mayClose'] ?? false) || payments_order_awaits_gateway($order);
