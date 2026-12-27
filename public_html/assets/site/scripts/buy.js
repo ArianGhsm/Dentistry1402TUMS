@@ -357,7 +357,10 @@
         removeCartSlugs(order.slugs);
         writeCheckoutData({});
         try {
-            window.localStorage.removeItem(ORDERS_KEY);
+            // Another checkout may still be open in a second tab.
+            window.localStorage.setItem(ORDERS_KEY, JSON.stringify(openOrders().filter(function (entry) {
+                return entry && entry.token !== orderToken;
+            })));
         } catch (_error) {
             // Nothing else to clean up.
         }
