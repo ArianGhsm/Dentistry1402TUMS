@@ -93,6 +93,7 @@ if ($action === 'uploadPage') {
     $ttlHours = $_POST['ttlHours'] ?? HTML_UPLOADER_DEFAULT_TTL_HOURS;
 
     $uploaded = html_uploader_with_store_lock(static function (array &$store) use ($file, $title, $ttlHours): array {
+        html_uploader_release_expired_files($store);
         $uploaderKey = html_uploader_client_key();
         if (html_uploader_recent_upload_count($store, $uploaderKey) >= HTML_UPLOADER_DAILY_UPLOAD_LIMIT) {
             dent_error('سقف روزانه آپلود این لینک تکمیل شده است. بعداً دوباره تلاش کنید.', 429);

@@ -3,12 +3,13 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <title>مدیریت ظاهر سایت | Dentistry1402TUMS</title>
-    <meta name="description" content="پنل مالک برای تنظیم ظاهر سایت، نوار پایین، سوایپ بین بخش‌های اصلی و حالت سبک افکت‌ها.">
-    <meta name="theme-color" content="#eef2f7">
+    <title>مدیریت سایت | ورودی ۱۴۰۲ دندانپزشکی</title>
+    <meta name="description" content="وضعیت سایت، کارهای در انتظار، ابزارهای مالک و ظاهر سایت.">
+    <meta name="robots" content="noindex,nofollow,noarchive">
+    <meta name="theme-color" content="#0b3f3c">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
-    <meta name="apple-mobile-web-app-title" content="ظاهر سایت">
+    <meta name="apple-mobile-web-app-title" content="مدیریت سایت">
     <link rel="manifest" href="/manifest.webmanifest?v=20260722-200509">
     <link rel="icon" type="image/png" href="/assets/images/favicon.png?v=20260722-200509">
     <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png?v=20260722-200509">
@@ -16,10 +17,10 @@
     <script src="/assets/site/scripts/theme.js?v=20260722-200509"></script>
     <link rel="stylesheet" href="/assets/site/styles/core.css?v=20260722-200509">
     <link rel="stylesheet" href="/assets/site/styles/hub.css?v=20260722-200509">
-    <link rel="stylesheet" href="/assets/site/styles/admin.css?v=20260722-200509">
     <link rel="stylesheet" href="/assets/site/styles/theme.css?v=20260812-phase4b">
+    <link rel="stylesheet" href="/assets/site/styles/admin.css?v=20261227-clinic1">
 </head>
-<body class="hub-page admin-page admin-page--appearance">
+<body class="hub-page admin-page">
     <div class="background-overlay" aria-hidden="true"></div>
 
     <header class="site-header">
@@ -28,100 +29,85 @@
                 <img src="/assets/images/logo.png?v=20260722-200509" alt="لوگوی رسمی سایت">
             </div>
             <div class="site-info">
-                <h1>مدیریت ظاهر سایت</h1>
-                <p>تنظیم رفتار و حس بصری مشترک سایت</p>
+                <h1>مدیریت سایت</h1>
             </div>
         </div>
         <div class="header-actions">
             <a class="header-link" href="/account/">حساب</a>
             <a class="header-link" href="/app/">خانه</a>
-            <button id="admin-refresh" class="header-link admin-header-button" type="button">بازیابی تنظیمات</button>
         </div>
     </header>
 
-    <main class="admin-main admin-main--appearance">
-        <p id="admin-feedback" class="admin-feedback" hidden></p>
+    <main class="adm" aria-labelledby="admin-title">
+        <div class="adm-head">
+            <h2 id="admin-title">مدیریت سایت</h2>
+            <button id="admin-refresh" class="adm-button" type="button" hidden>تازه‌سازی</button>
+        </div>
 
-        <section class="admin-appearance-layout" aria-label="مدیریت ظاهر سایت">
-            <article class="admin-appearance-hero">
-                <span class="admin-kicker">Appearance</span>
-                <h2>ظاهر سایت را از یک جا کنترل کن</h2>
-                <p>این تنظیمات روی shell مشترک سایت اعمال می‌شوند؛ یعنی خانه، آزمون‌ها، منابع، حساب و مسیرهای اصلی همان رفتار را می‌گیرند.</p>
-                <div class="admin-appearance-hero__chips" aria-label="محدوده اثر">
-                    <span>کل سایت</span>
-                    <span>موبایل‌محور</span>
-                    <span>قابل بازگشت</span>
-                </div>
-            </article>
+        <p id="admin-feedback" class="adm-feedback" role="alert" hidden></p>
+        <p id="admin-loading" class="adm-note" role="status">در حال خواندن وضعیت سایت…</p>
 
-            <article id="appearance" class="admin-panel admin-panel--appearance" aria-labelledby="admin-appearance-title">
-                <div class="admin-panel__head admin-panel__head--appearance">
-                    <div>
-                        <span class="admin-kicker">Site UI</span>
-                        <h2 id="admin-appearance-title">تنظیمات فعال ظاهر</h2>
-                        <p>گزینه‌ها را تغییر بده و ذخیره کن. بعد از ذخیره، مقدار جدید برای همه کاربران از config مشترک خوانده می‌شود.</p>
-                    </div>
-                </div>
+        <section id="admin-gate" class="adm-gate" hidden>
+            <h3>این صفحه برای مالک سایت است</h3>
+            <p id="admin-gate-text">حساب شما به مدیریت سایت دسترسی ندارد. کارهای کلاس از صفحهٔ «امور کلاس» انجام می‌شود.</p>
+            <div class="adm-actions">
+                <a id="admin-gate-primary" class="adm-button adm-button--primary" href="/classops/">امور کلاس</a>
+                <a class="adm-button" href="/app/">خانه</a>
+            </div>
+        </section>
 
-                <form id="admin-appearance-form" class="admin-appearance-form">
-                    <label class="admin-toggle-row admin-toggle-row--primary" for="admin-bottom-nav-swipe">
-                        <span class="admin-toggle-row__copy">
-                            <strong>سوایپ بین بخش‌های نوار پایینی</strong>
-                            <small>وقتی روشن باشد، کاربر با کشیدن افقی صفحه بین سه بخش اصلی نوار پایین جابه‌جا می‌شود. پیش‌فرض فعلی خاموش است.</small>
-                        </span>
-                        <span class="admin-toggle-row__control">
-                            <input id="admin-bottom-nav-swipe" type="checkbox" name="bottomNavSwipeEnabled" value="1">
-                            <span aria-hidden="true"></span>
-                        </span>
+        <div id="admin-content" class="adm-content" hidden>
+            <section class="adm-section" aria-labelledby="admin-pending-title">
+                <h3 id="admin-pending-title">منتظر رسیدگی</h3>
+                <div id="admin-pending-list" class="adm-list"></div>
+            </section>
+
+            <section class="adm-section" aria-labelledby="admin-health-title">
+                <h3 id="admin-health-title">وضعیت سایت</h3>
+                <div id="admin-health-list" class="adm-list"></div>
+                <details class="adm-errors">
+                    <summary>خطاهای اخیر سرور</summary>
+                    <div id="admin-error-list" class="adm-list"></div>
+                </details>
+            </section>
+
+            <section class="adm-section" aria-labelledby="admin-links-title">
+                <h3 id="admin-links-title">ابزارها</h3>
+                <nav id="admin-links" class="adm-links" aria-labelledby="admin-links-title"></nav>
+            </section>
+
+            <section id="appearance" class="adm-section" aria-labelledby="admin-appearance-title">
+                <h3 id="admin-appearance-title">ظاهر سایت</h3>
+                <p class="adm-note">این تنظیم‌ها بعد از ذخیره برای همهٔ کاربران اعمال می‌شود.</p>
+                <form id="admin-appearance-form" class="adm-list">
+                    <label class="adm-switch" for="admin-bottom-nav-swipe">
+                        <span class="adm-switch__copy"><strong>جابه‌جایی با کشیدن صفحه</strong><small>با کشیدن افقی صفحه بین بخش‌های نوار پایین جابه‌جا می‌شود.</small></span>
+                        <span class="adm-switch__control"><input id="admin-bottom-nav-swipe" type="checkbox" name="bottomNavSwipeEnabled" value="1" disabled><span aria-hidden="true"></span></span>
                     </label>
-
-                    <div class="admin-appearance-options">
-                        <label class="admin-toggle-row" for="admin-bottom-nav-labels">
-                            <span class="admin-toggle-row__copy">
-                                <strong>نمایش متن کنار آیکن فعال</strong>
-                                <small>خاموش کردنش نوار پایین را فشرده‌تر و آیکن‌محور می‌کند.</small>
-                            </span>
-                            <span class="admin-toggle-row__control">
-                                <input id="admin-bottom-nav-labels" type="checkbox" name="bottomNavLabelsEnabled" value="1">
-                                <span aria-hidden="true"></span>
-                            </span>
-                        </label>
-
-                        <label class="admin-toggle-row" for="admin-bottom-nav-glass">
-                            <span class="admin-toggle-row__copy">
-                                <strong>ظاهر شیشه‌ای نوار پایین</strong>
-                                <small>اگر خاموش شود، نوار پایین پس‌زمینه ساده‌تر و blur کمتری دارد.</small>
-                            </span>
-                            <span class="admin-toggle-row__control">
-                                <input id="admin-bottom-nav-glass" type="checkbox" name="bottomNavGlassEnabled" value="1">
-                                <span aria-hidden="true"></span>
-                            </span>
-                        </label>
-
-                        <label class="admin-toggle-row" for="admin-visual-effects-lite">
-                            <span class="admin-toggle-row__copy">
-                                <strong>کاهش افکت‌ها و حرکت‌ها</strong>
-                                <small>برای دستگاه‌های ضعیف‌تر، blur و انیمیشن‌های تزئینی سایت سبک‌تر می‌شوند.</small>
-                            </span>
-                            <span class="admin-toggle-row__control">
-                                <input id="admin-visual-effects-lite" type="checkbox" name="visualEffectsLiteEnabled" value="1">
-                                <span aria-hidden="true"></span>
-                            </span>
-                        </label>
-                    </div>
-
-                    <div class="admin-appearance-form__footer">
-                        <p id="admin-appearance-status" class="admin-inline-status" aria-live="polite">در حال خواندن تنظیمات...</p>
-                        <button id="admin-appearance-save" class="admin-save-button" type="submit">ذخیره ظاهر سایت</button>
+                    <label class="adm-switch" for="admin-bottom-nav-labels">
+                        <span class="adm-switch__copy"><strong>نوشتهٔ کنار آیکون فعال</strong><small>اگر خاموش شود، نوار پایین فقط آیکون نشان می‌دهد.</small></span>
+                        <span class="adm-switch__control"><input id="admin-bottom-nav-labels" type="checkbox" name="bottomNavLabelsEnabled" value="1" disabled><span aria-hidden="true"></span></span>
+                    </label>
+                    <label class="adm-switch" for="admin-bottom-nav-glass">
+                        <span class="adm-switch__copy"><strong>نوار پایین شیشه‌ای</strong><small>اگر خاموش شود، پس‌زمینهٔ نوار پایین ساده است.</small></span>
+                        <span class="adm-switch__control"><input id="admin-bottom-nav-glass" type="checkbox" name="bottomNavGlassEnabled" value="1" disabled><span aria-hidden="true"></span></span>
+                    </label>
+                    <label class="adm-switch" for="admin-visual-effects-lite">
+                        <span class="adm-switch__copy"><strong>حرکت و افکت کمتر</strong><small>برای گوشی‌های ضعیف‌تر، انیمیشن‌های تزئینی خاموش می‌شود.</small></span>
+                        <span class="adm-switch__control"><input id="admin-visual-effects-lite" type="checkbox" name="visualEffectsLiteEnabled" value="1" disabled><span aria-hidden="true"></span></span>
+                    </label>
+                    <div class="adm-save">
+                        <button id="admin-appearance-save" class="adm-button adm-button--primary" type="submit" disabled>ذخیرهٔ ظاهر سایت</button>
+                        <p id="admin-appearance-status" class="adm-note" role="status" aria-live="polite"></p>
                     </div>
                 </form>
-            </article>
-        </section>
+            </section>
+        </div>
     </main>
 
     <script src="/assets/site/scripts/pwa.js?v=20260722-200509"></script>
     <script src="/assets/site/scripts/auth.js?v=20260722-200509"></script>
     <script src="/assets/site/scripts/shell.js?v=20260812-phase3b"></script>
-    <script src="/assets/site/scripts/admin.js?v=20260722-200509"></script>
+    <script src="/assets/site/scripts/admin.js?v=20261227-clinic1"></script>
 </body>
 </html>

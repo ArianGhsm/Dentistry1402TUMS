@@ -2,6 +2,19 @@
 const assert = require('assert');
 const ops = require('../public_html/assets/classops_ops/classops_ops.js');
 
+// The page scripts attach the owner screen to the shared object; a frozen object leaves the page empty.
+{
+    const fs = require('fs'), path = require('path'), vm = require('vm');
+    const page = {console};
+    page.window = page;
+    page.globalThis = page;
+    vm.createContext(page);
+    for (const file of ['classops_ops.js', 'classops_ops_dom.js', 'classops_stage2_dom.js']) {
+        vm.runInContext(fs.readFileSync(path.join(__dirname, '../public_html/assets/classops_ops', file), 'utf8'), page);
+    }
+    if (typeof page.ClassOpsOps.mountOperationsCenter !== 'function') throw new Error('owner screen is not attached');
+}
+
 assert.strictEqual(ops.CONTRACT_VERSION, 'classops-surface-v1');
 assert.strictEqual(ops.ACTIONS['draft.create'].confirmation, true);
 assert.strictEqual(ops.ACTIONS['item.archive'].revision, true);

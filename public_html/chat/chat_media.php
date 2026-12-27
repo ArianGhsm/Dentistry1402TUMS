@@ -137,7 +137,7 @@ function chat_is_blocked_upload_extension(string $extension): bool
         'exe', 'dll', 'com', 'bat', 'cmd', 'sh', 'msi',
         'jar', 'js', 'mjs', 'cjs', 'vbs', 'ps1', 'psm1',
         'scr', 'reg', 'lnk', 'app', 'apk', 'dmg',
-        'html', 'htm', 'svg',
+        'html', 'htm', 'xhtml', 'xht', 'shtml', 'mht', 'mhtml', 'hta', 'svg', 'svgz',
     ];
 
     return in_array($extension, $blocked, true);
@@ -754,20 +754,15 @@ function chat_stream_attachment_file(array $attachment, string $variant, bool $d
         $size = 0;
     }
 
-    http_response_code(200);
-    header('Content-Type: ' . $mime);
-    header('Content-Length: ' . (string) max(0, (int) $size));
-    header('Cache-Control: private, max-age=120');
-
-    if ($download) {
-        $fileName = chat_safe_download_filename((string) ($attachment['originalName'] ?? ''), $attachmentId);
-        header('Content-Disposition: attachment; filename="' . rawurlencode($fileName) . '"');
-    } else {
-        header('Content-Disposition: inline');
+    if (!chat_media_opens_inline($mime)) {
+        $mime = 'application/octet-stream';
+        $download = true;
     }
-
-    readfile($absolutePath);
-    exit;
+    $fileName = chat_safe_download_filename((string) ($attachment['originalName'] ?? ''), $attachmentId);
+    if (chat_safe_extension($fileName) === '' && (string) ($attachment['extension'] ?? '') !== '') {
+        $fileName .= '.' . $attachment['extension'];
+    }
+    chat_send_media_file($absolutePath, $mime, $fileName, $download, max(0, (int) $size));
 }
 
 function chat_collect_attachable_ids(array &$store, string $conversationId, array $user, array $attachmentIds): array
@@ -1093,12 +1088,17 @@ function chat_store_uploaded_attachment(
         dent_error('فایل بارگذاری‌شده معتبر نیست.', 422);
     }
 
-    $originalName = dent_clean_text((string) ($fileInfo['name'] ?? 'file'), 180);
+    // Read the extension before shortening: a long Persian title must not lose its ".pdf".
+    $rawName = dent_clean_text((string) ($fileInfo['name'] ?? 'file'), 400);
+    $extension = chat_safe_extension($rawName);
+    $originalName = dent_clean_text($rawName, 180);
+    if ($extension !== '' && chat_safe_extension($originalName) !== $extension) {
+        $originalName = dent_clean_text($originalName, 160) . '.' . $extension;
+    }
     if ($originalName === '') {
         $originalName = 'file';
     }
 
-    $extension = chat_safe_extension($originalName);
     if (chat_is_blocked_upload_extension($extension)) {
         dent_error('این نوع فایل برای امنیت سامانه قابل بارگذاری نیست.', 422);
     }
@@ -1117,6 +1117,12 @@ function chat_store_uploaded_attachment(
     $voiceFlag = chat_parse_bool($options['isVoice'] ?? false, false);
     $durationSeconds = isset($options['durationSeconds']) ? max(0, (float) $options['durationSeconds']) : null;
     $mime = chat_detect_file_mime($tmpPath, (string) ($fileInfo['type'] ?? ''));
+    if (chat_is_active_document_mime($mime)) {
+        if (!in_array($extension, ['txt', 'csv', 'md', 'json'], true)) {
+            dent_error('این نوع فایل برای امنیت سامانه قابل بارگذاری نیست.', 422);
+        }
+        $mime = 'text/plain';
+    }
     $category = chat_attachment_category_for_mime($mime, $extension, $voiceFlag);
     if ($voiceFlag && !in_array($category, ['audio', 'voice'], true)) {
         dent_error('فایل ضبط‌شده به‌عنوان پیام صوتی معتبر نیست.', 422);

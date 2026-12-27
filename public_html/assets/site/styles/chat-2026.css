@@ -47,3 +47,198 @@ body.chat-page :is(.chat-compose-btn, .composer-send, .chat-send-btn, [data-chat
 html[data-theme="dark"] body.chat-page :is(.chat-compose-btn, .composer-send, .chat-send-btn, [data-chat-send]) {
     background: var(--brand-brass) !important;
 }
+
+/* Readable text: nothing under 12px, inputs at 16px (no zoom on iPhone). */
+html:root body.chat-page.chat-page :is(
+    .conversation-item__unread, .conversation-item__time, .conversation-item__subtitle, .msg-name, .msg-time,
+    .msg-reaction__count, .msg-avatar__fallback, .chat-mobile-nav__badge, .chat-mobile-nav__item,
+    .chat-mobile-nav__item > span, .thread-head__copy span, .chat-pinned-strip__action, .chat-pinned-strip__copy strong,
+    .composer-voice__hint, .composer-voice__lock-chip, .composer-upload-sheet__hint, .chat-modal__title-wrap p,
+    .chat-modal-meta, .reply-bar__label, .reply-cancel, .chat-info-row__label, .chat-info-block__label,
+    .thread-search-panel__count, .conversation-pane__header p, .chat-member span, .chat-info-content-tabs button span, .chat-info-quick-action span
+) {
+    font-size: 0.75rem !important;
+}
+
+html:root body.chat-page.chat-page :is(
+    .conversation-item__preview, .conversation-empty, .chat-info-row__value, .chat-info-content-tabs button,
+    .chat-selection-topbar__text, .thread-search-panel__btn, .thread-search-panel__close, .chat-modal__fields label,
+    .composer-voice__actions .shell-action-btn
+) {
+    font-size: 0.8125rem !important;
+}
+
+html:root body.chat-page.chat-page .conversation-item__title {
+    font-size: 0.9375rem !important;
+}
+
+html:root body.chat-page.chat-page :is(.conversation-search-wrap input, .thread-search-panel__field input, .thread-search-panel__select select) {
+    min-height: 44px !important;
+    font-size: 1rem !important;
+}
+
+/* Touch targets: 44px tall; the bars keep their height because the padding shrinks. */
+html:root body.chat-page.chat-page :is(.thread-head, .conversation-pane__header) {
+    padding-block: 4px !important;
+}
+
+html:root body.chat-page.chat-page .thread-head {
+    grid-template-columns: 44px minmax(0, 1fr) 44px !important;
+}
+
+html:root body.chat-page.chat-page :is(
+    .chat-top-btn, .thread-head__mobile-btn, .conversation-pane__icon-btn, .chat-sheet-close, .composer-send,
+    .chat-image-editor__icon-btn, .chat-media-viewer__action, .chat-media-viewer__close
+) {
+    width: 44px !important;
+    height: 44px !important;
+}
+
+html:root body.chat-page.chat-page .chat-top-btn-text {
+    width: auto !important;
+}
+
+html:root body.chat-page.chat-page :is(.composer-tool, .chat-selection-topbar__icon, .chat-selection-topbar__close, .conversation-item__more) {
+    width: 40px !important;
+    height: 44px !important;
+}
+
+html:root body.chat-page.chat-page .chat-selection-topbar {
+    padding-block: 4px !important;
+}
+
+html:root body.chat-page.chat-page :is(
+    .thread-head__identity, .conversation-filter-tab, .chat-selection-topbar__text, .chat-modal-secondary-btn,
+    .thread-search-panel__btn, .thread-search-panel__close, .thread-search-panel__preview, .poll-add-option-btn,
+    .chat-image-editor__tool, .chat-info-content-tabs button, .chat-info-action-row, .chat-info-link-row,
+    .compose-menu__item, .composer-emoji-tab, .composer-emoji-item, .composer-voice__actions .shell-action-btn,
+    .reaction-picker-native-wrap button
+) {
+    min-height: 44px !important;
+}
+
+html:root body.chat-page.chat-page .reply-cancel {
+    min-width: 44px;
+    min-height: 44px;
+}
+
+/* A reaction stays a small pill; its tap area is larger than what is drawn. */
+html:root body.chat-page.chat-page .msg-reaction {
+    position: relative;
+    min-height: 28px;
+}
+
+html:root body.chat-page.chat-page .msg-reaction::after,
+html:root body.chat-page.chat-page .chat-image-editor__color::after {
+    content: "";
+    position: absolute;
+    inset: -8px -2px;
+}
+
+html:root body.chat-page.chat-page .chat-image-editor__color {
+    position: relative;
+}
+
+/* The message box grows with its lines (the script sets the height) and scrolls after its maximum. */
+html:root body.chat-page.chat-page .composer-box {
+    align-items: end;
+}
+
+html:root body.chat-page.chat-page .composer-entry textarea {
+    min-height: 44px !important;
+    height: 44px;
+    padding-block: 11px !important;
+    overflow-y: auto !important;
+}
+
+/* No conversation open: a short list of actions on the page ground, in both themes. */
+html:root body.chat-page.chat-page .thread-placeholder {
+    background: var(--bg-body);
+    color: var(--text-primary);
+}
+
+html:root body.chat-page.chat-page .thread-placeholder__shell {
+    width: min(100%, 420px);
+    border: 0;
+    background: none;
+    box-shadow: none;
+    text-align: start;
+}
+
+html:root body.chat-page.chat-page .thread-placeholder__title {
+    color: var(--text-primary);
+    font-size: 1.25rem;
+    font-weight: 800;
+}
+
+html:root body.chat-page.chat-page .thread-placeholder__actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    margin-top: 12px;
+    border-top: 1px solid var(--border-color);
+}
+
+html:root body.chat-page.chat-page .thread-placeholder__action {
+    min-height: 60px;
+    padding: 10px 4px;
+    border: 0;
+    border-bottom: 1px solid var(--border-color);
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    text-align: start;
+    transform: none;
+}
+
+html:root body.chat-page.chat-page .thread-placeholder__action:hover {
+    background: var(--surface-muted);
+}
+
+html:root body.chat-page.chat-page .thread-placeholder__action strong {
+    color: var(--accent-color);
+    font-size: 1rem;
+    font-weight: 700;
+}
+
+html:root body.chat-page.chat-page .thread-placeholder__action span {
+    color: var(--text-secondary);
+    font-size: 0.875rem;
+}
+
+html:root body.chat-page.chat-page .conversation-empty {
+    border-color: var(--border-color-strong);
+    background: transparent;
+    color: var(--text-secondary);
+}
+
+/* Ink on filled controls and avatars, checked for contrast in light and dark. */
+html:root body.chat-page.chat-page .chat-login-btn {
+    border-radius: 8px;
+    color: var(--text-on-accent);
+}
+
+html:root body.chat-page.chat-page :is(.shell-action-btn-primary, .conversation-item__avatar) {
+    color: var(--text-on-accent) !important;
+}
+
+html:root body.chat-page.chat-page .conversation-item__avatar {
+    background: var(--accent-color) !important;
+}
+
+html:root body.chat-page.chat-page :is(.chat-info-action-row--danger, .chat-info-action-row--danger .chat-info-action-row__label) {
+    color: var(--danger-color);
+}
+
+html:root body.chat-page.chat-page .chat-mobile-nav__badge {
+    color: var(--text-on-accent);
+}
+
+html:root body.chat-page.chat-page #chat-peer-avatar-fallback {
+    color: #fff;
+    text-shadow: 0 0 2px rgba(0, 0, 0, 0.45);
+}
+
+html:root body.chat-page.chat-page .chat-login-btn-danger {
+    background: var(--danger-color);
+}

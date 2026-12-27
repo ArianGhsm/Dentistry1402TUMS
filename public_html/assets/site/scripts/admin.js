@@ -65,11 +65,11 @@
     function consumeUnauthorized(payload) {
         var site = siteApi();
         if (site && typeof site.consumeUnauthorized === "function") {
-            return !!site.consumeUnauthorized(payload, "برای مدیریت ظاهر سایت باید با حساب مالک وارد شوید.");
+            return !!site.consumeUnauthorized(payload, "برای مدیریت سایت باید با حساب مالک وارد شوید.");
         }
         var auth = authApi();
         if (auth && typeof auth.handleUnauthorizedPayload === "function") {
-            return !!auth.handleUnauthorizedPayload(payload, "برای مدیریت ظاهر سایت باید با حساب مالک وارد شوید.");
+            return !!auth.handleUnauthorizedPayload(payload, "برای مدیریت سایت باید با حساب مالک وارد شوید.");
         }
         return !!(payload && (payload.loggedOut || payload.httpStatus === 401));
     }
@@ -107,13 +107,6 @@
         });
     }
 
-    function setText(id, value) {
-        var node = $(id);
-        if (node) {
-            node.textContent = value;
-        }
-    }
-
     function setFeedback(text) {
         var node = $("admin-feedback");
         if (!node) {
@@ -129,70 +122,110 @@
         }
     }
 
-    function createMetricRow(title, meta, value, tone) {
-        var row = document.createElement("div");
-        row.className = "admin-metric-row";
-        if (tone) {
-            row.dataset.tone = tone;
+    // A row is a link when it has an address; the value sits at the end of the row.
+    function createRow(row) {
+        var node = document.createElement(row.href ? "a" : "div");
+        node.className = "adm-row";
+        if (row.href) {
+            node.href = row.href;
         }
-
+        if (row.tone) {
+            node.dataset.tone = row.tone;
+        }
         var copy = document.createElement("span");
-        copy.className = "admin-metric-row__copy";
+        copy.className = "adm-row__copy";
         var strong = document.createElement("strong");
-        strong.textContent = title;
-        var small = document.createElement("small");
-        small.textContent = meta || "";
+        strong.textContent = row.title;
         copy.appendChild(strong);
-        copy.appendChild(small);
-
-        var valueNode = document.createElement("span");
-        valueNode.className = "admin-metric-row__value";
-        valueNode.textContent = value;
-
-        row.appendChild(copy);
-        row.appendChild(valueNode);
-        return row;
+        if (row.meta) {
+            var small = document.createElement("small");
+            small.textContent = row.meta;
+            copy.appendChild(small);
+        }
+        node.appendChild(copy);
+        if (row.value) {
+            var value = document.createElement("span");
+            value.className = "adm-row__value";
+            value.textContent = row.value;
+            node.appendChild(value);
+        }
+        return node;
     }
 
-    function renderMetricList(id, rows) {
+    function renderRows(id, rows) {
         var root = $(id);
         if (!root) {
             return;
         }
         clearNode(root);
-        (rows || []).forEach(function (row) {
-            root.appendChild(createMetricRow(row.title, row.meta, row.value, row.tone));
+        rows.forEach(function (row) {
+            root.appendChild(createRow(row));
         });
     }
 
-    function renderErrors(errors) {
-        var root = $("admin-error-list");
-        if (!root) {
-            return;
+    function renderPending(pending) {
+        var orders = Number((pending.payments || {}).pendingOrders || 0);
+        var receipts = Number((pending.forms || {}).uploadedReceipts || 0);
+        var hamiad = pending.navid || {};
+        var rows = [];
+        if (orders) {
+            rows.push({ title: "سفارش‌های در انتظار پرداخت", value: formatNumber(orders), tone: "warn", href: "/buy/manage/" });
         }
-        clearNode(root);
-        var recent = Array.isArray(errors && errors.recent) ? errors.recent : [];
-        if (!recent.length) {
-            root.appendChild(createMetricRow("خطایی برای نمایش نیست", "error log خالی است یا در دسترس نیست.", "OK", "accent"));
-            return;
+        if (receipts) {
+            rows.push({ title: "رسیدهای بررسی‌نشدهٔ فرم‌ها", value: formatNumber(receipts), tone: "warn", href: "/forms/?manage=1" });
         }
-        recent.forEach(function (entry) {
-            var row = document.createElement("div");
-            row.className = "admin-log-row";
-            var title = document.createElement("strong");
-            title.textContent = (entry.message || entry.type || "خطای سرور").slice(0, 220);
-            var meta = document.createElement("span");
-            meta.className = "admin-log-row__meta";
-            meta.textContent = [
-                formatDate(entry.at),
-                entry.status ? ("HTTP " + toFaDigits(entry.status)) : "",
-                entry.uri || "",
-                entry.file ? entry.file.split(/[\\/]/).slice(-1)[0] : ""
-            ].filter(Boolean).join(" • ");
-            row.appendChild(title);
-            row.appendChild(meta);
-            root.appendChild(row);
-        });
+        if (hamiad.credentialsMissing || hamiad.credentialsInvalid || hamiad.requiresReconnect) {
+            rows.push({ title: "اتصال همیاد برقرار نیست", meta: "برای خواندن همیاد باید دوباره وارد شوید.", value: "ورود", tone: "danger", href: "/hamiad/" });
+        }
+        renderRows("admin-pending-list", rows.length ? rows : [{ title: "کاری در انتظار نیست" }]);
+    }
+
+    function renderHealth(dashboard) {
+        var health = dashboard.health || {};
+        var storage = health.storage || {};
+        var errors = health.errors || {};
+        var sms = health.sms || {};
+        var appVersion = dashboard.appVersion || {};
+        var totals = (dashboard.activity || {}).totals || {};
+        var errorsToday = Number(errors.last24h || 0);
+        renderRows("admin-health-list", [
+            {
+                title: "ذخیره‌سازی",
+                value: storage.rootWritable ? "سالم" : "قابل نوشتن نیست",
+                tone: storage.rootWritable ? "" : "danger"
+            },
+            {
+                title: "خطای سرور در ۲۴ ساعت",
+                value: errors.available ? formatNumber(errorsToday) : "ثبت نشده",
+                tone: errorsToday ? "warn" : ""
+            },
+            {
+                title: "پیامک",
+                meta: sms.lastHealthAt ? "آخرین بررسی: " + formatDate(sms.lastHealthAt) : "",
+                value: sms.enabled ? "فعال" : "خاموش",
+                tone: sms.lastHealthStatus === "error" ? "warn" : ""
+            },
+            {
+                title: "نسخهٔ سایت",
+                meta: appVersion.generatedAt ? formatDate(appVersion.generatedAt) : "",
+                value: appVersion.version ? toFaDigits(appVersion.version) : "نامشخص"
+            },
+            { title: "کاربران", value: formatNumber(totals.totalUsers) },
+            { title: "بازدید در ۳۰ روز", value: formatNumber(totals.pageViews30d) },
+            { title: "ورود به حساب در ۳۰ روز", value: formatNumber(totals.logins30d) }
+        ]);
+        var recent = Array.isArray(errors.recent) ? errors.recent : [];
+        renderRows("admin-error-list", recent.length ? recent.map(function (entry) {
+            return {
+                title: String(entry.message || entry.type || "خطای سرور").slice(0, 220),
+                meta: [
+                    formatDate(entry.at),
+                    entry.status ? "کد " + toFaDigits(entry.status) : "",
+                    entry.uri || "",
+                    entry.file ? String(entry.file).split(/[\\/]/).pop() : ""
+                ].filter(Boolean).join("، ")
+            };
+        }) : [{ title: "خطایی ثبت نشده است" }]);
     }
 
     function renderLinks(links) {
@@ -201,219 +234,159 @@
             return;
         }
         clearNode(root);
-        (Array.isArray(links) ? links : []).forEach(function (link) {
+        [{ label: "امور کلاس", href: "/classops/" }].concat(Array.isArray(links) ? links : []).forEach(function (link) {
             var node = document.createElement("a");
-            node.className = "admin-link-row";
-            node.href = link.href || "#";
-            var strong = document.createElement("strong");
-            strong.textContent = link.label || "پنل";
-            var small = document.createElement("small");
-            small.textContent = groupLabel(link.group || "");
-            node.appendChild(strong);
-            node.appendChild(small);
+            node.href = link.href;
+            node.textContent = link.label;
             root.appendChild(node);
         });
     }
 
-    function setAppearanceSaving(saving) {
+    var switches = {
+        bottomNavSwipeEnabled: { id: "admin-bottom-nav-swipe", fallback: false },
+        bottomNavLabelsEnabled: { id: "admin-bottom-nav-labels", fallback: true },
+        bottomNavGlassEnabled: { id: "admin-bottom-nav-glass", fallback: true },
+        visualEffectsLiteEnabled: { id: "admin-visual-effects-lite", fallback: false }
+    };
+
+    // The form can be saved only while it shows settings that really came from the server.
+    var appearanceLoaded = false;
+
+    function setAppearanceBusy(saving) {
         var button = $("admin-appearance-save");
-        var input = $("admin-bottom-nav-swipe");
         if (button) {
-            button.disabled = !!saving;
-            button.textContent = saving ? "در حال ذخیره..." : "ذخیره ظاهر سایت";
+            button.disabled = saving || !appearanceLoaded;
+            button.textContent = saving ? "در حال ذخیره…" : "ذخیرهٔ ظاهر سایت";
         }
-        if (input) {
-            input.disabled = !!saving;
-        }
-        ["admin-bottom-nav-labels", "admin-bottom-nav-glass", "admin-visual-effects-lite"].forEach(function (id) {
-            var extraInput = $(id);
-            if (extraInput) {
-                extraInput.disabled = !!saving;
+        Object.keys(switches).forEach(function (key) {
+            var input = $(switches[key].id);
+            if (input) {
+                input.disabled = saving || !appearanceLoaded;
             }
         });
+    }
+
+    function setAppearanceStatus(text) {
+        var status = $("admin-appearance-status");
+        if (status) {
+            status.textContent = text || "";
+        }
     }
 
     function readAppearanceForm() {
-        return {
-            bottomNavSwipeEnabled: !!($("admin-bottom-nav-swipe") && $("admin-bottom-nav-swipe").checked),
-            bottomNavLabelsEnabled: !!($("admin-bottom-nav-labels") && $("admin-bottom-nav-labels").checked),
-            bottomNavGlassEnabled: !!($("admin-bottom-nav-glass") && $("admin-bottom-nav-glass").checked),
-            visualEffectsLiteEnabled: !!($("admin-visual-effects-lite") && $("admin-visual-effects-lite").checked)
-        };
-    }
-
-    function renderAppearance(settings, message) {
-        var input = $("admin-bottom-nav-swipe");
-        var status = $("admin-appearance-status");
-        var appearance = settings && typeof settings === "object" ? settings : {};
-        var enabled = !!appearance.bottomNavSwipeEnabled;
-        if (input) {
-            input.checked = enabled;
-        }
-        [
-            ["admin-bottom-nav-labels", appearance.bottomNavLabelsEnabled !== false],
-            ["admin-bottom-nav-glass", appearance.bottomNavGlassEnabled !== false],
-            ["admin-visual-effects-lite", !!appearance.visualEffectsLiteEnabled]
-        ].forEach(function (entry) {
-            var extraInput = $(entry[0]);
-            if (extraInput) {
-                extraInput.checked = !!entry[1];
-            }
+        var settings = {};
+        Object.keys(switches).forEach(function (key) {
+            var input = $(switches[key].id);
+            settings[key] = !!(input && input.checked);
         });
-        if (status) {
-            status.textContent = message || (enabled ? "وضعیت فعلی: روشن" : "وضعیت فعلی: خاموش");
+        return settings;
+    }
+
+    function renderAppearance(settings) {
+        appearanceLoaded = !!settings && typeof settings === "object" && typeof settings.bottomNavSwipeEnabled === "boolean";
+        if (appearanceLoaded) {
+            Object.keys(switches).forEach(function (key) {
+                var input = $(switches[key].id);
+                if (input) {
+                    input.checked = typeof settings[key] === "boolean" ? settings[key] : switches[key].fallback;
+                }
+            });
+        }
+        setAppearanceBusy(false);
+    }
+
+    function show(id, visible) {
+        var node = $(id);
+        if (node) {
+            node.hidden = !visible;
         }
     }
 
-    function groupLabel(group) {
-        var labels = {
-            account: "کاربران و تنظیمات مالک",
-            buy: "پرداخت و سفارش",
-            forms: "فرم و پاسخ",
-            notes: "منابع آموزشی",
-            files: "فایل‌های عمومی مالک",
-            paste: "متن و raw view",
-            html: "صفحه HTML موقت",
-            navid: "اتصال همیاد"
-        };
-        return labels[group] || "پنل تخصصی";
-    }
-
-    function renderDashboard(dashboard) {
-        var health = dashboard.health || {};
-        var storage = health.storage || {};
-        var pending = dashboard.pending || {};
-        var appVersion = dashboard.appVersion || {};
-        var deploy = dashboard.deploy || {};
-        var errors = health.errors || {};
-        var navid = pending.navid || {};
-        var appearance = ((dashboard.appearance || {}).site) || {};
-
-        var navidNeedsAction = !!(navid.requiresReconnect || navid.credentialsMissing || navid.credentialsInvalid);
-        var navidStatusLabel = navid.credentialsMissing
-            ? "ورود همیاد"
-            : (navid.credentialsInvalid || navid.requiresReconnect ? "اتصال مجدد" : (navid.enabled ? "فعال" : "خاموش"));
-        var hasHealthIssue = !storage.rootWritable || Number(errors.last24h || 0) > 0 || navidNeedsAction;
-        setText("admin-health-status", hasHealthIssue ? "نیاز به بررسی" : "پایدار");
-        setText("admin-health-meta", storage.rootWritable ? "storage قابل نوشتن است" : "storage قابل نوشتن نیست");
-        setText("admin-pending-total", formatNumber(pending.total || 0));
-        setText("admin-version", appVersion.version ? toFaDigits(appVersion.version) : "نامشخص");
-        setText("admin-version-meta", appVersion.generatedAt ? formatDate(appVersion.generatedAt) : "نسخه ثبت نشده");
-        setText("admin-errors-24h", formatNumber(errors.last24h || 0));
-        setText("admin-errors-meta", errors.available ? ("کل: " + formatNumber(errors.total || 0)) : "در دسترس نیست");
-
-        var latestNotice = deploy.latestNotice || {};
-        renderMetricList("admin-pending-list", [
-            {
-                title: "سفارش‌های پرداخت در انتظار",
-                meta: "نیازمند reconcile یا پیگیری در /buy/manage/",
-                value: formatNumber((pending.payments || {}).pendingOrders || 0),
-                tone: ((pending.payments || {}).pendingOrders || 0) ? "warn" : "accent"
-            },
-            {
-                title: "رسیدهای فرم آپلودشده",
-                meta: "رسیدهایی که ممکن است نیازمند بررسی باشند",
-                value: formatNumber((pending.forms || {}).uploadedReceipts || 0),
-                tone: ((pending.forms || {}).uploadedReceipts || 0) ? "warn" : "accent"
-            },
-            {
-                title: "درخواست و گزارش منابع",
-                meta: "درخواست منبع و لینک خراب در notes",
-                value: formatNumber(((pending.notes || {}).resourceRequests || 0) + ((pending.notes || {}).linkReports || 0)),
-                tone: (((pending.notes || {}).resourceRequests || 0) + ((pending.notes || {}).linkReports || 0)) ? "warn" : "accent"
-            },
-            {
-                title: "وضعیت همیاد",
-                meta: navid.lastSuccessAt ? ("آخرین موفق: " + formatDate(navid.lastSuccessAt)) : "sync موفق ثبت نشده",
-                value: navidStatusLabel,
-                tone: navidNeedsAction ? "danger" : "accent"
-            }
-        ]);
-
-        renderMetricList("admin-deploy-list", [
-            {
-                title: "نسخه active PWA",
-                meta: appVersion.generatedAt ? ("stamp: " + formatDate(appVersion.generatedAt)) : "app-version.json",
-                value: appVersion.version ? toFaDigits(appVersion.version) : "—",
-                tone: "accent"
-            },
-            {
-                title: "آخرین اعلان deploy مالک",
-                meta: latestNotice.deployedAt ? formatDate(latestNotice.deployedAt) : "اعلان deploy پیدا نشد",
-                value: latestNotice.deployHead ? latestNotice.deployHead.slice(0, 8) : "—",
-                tone: latestNotice.deployedAt ? "accent" : "warn"
-            },
-            {
-                title: "آخرین تغییر storage منابع",
-                meta: "بر اساس mtime فایل‌های notes",
-                value: (pending.notes || {}).latestStoreUpdateAt ? formatDate((pending.notes || {}).latestStoreUpdateAt) : "—",
-                tone: "accent"
-            }
-        ]);
-
-        renderMetricList("admin-health-list", [
-            {
-                title: "PHP",
-                meta: "runtime فعلی API",
-                value: health.phpVersion || "—",
-                tone: "accent"
-            },
-            {
-                title: "Storage root",
-                meta: storage.rootExists ? "مسیر storage موجود است" : "مسیر storage پیدا نشد",
-                value: storage.rootWritable ? "قابل نوشتن" : "خطا",
-                tone: storage.rootWritable ? "accent" : "danger"
-            },
-            {
-                title: "SMS",
-                meta: ((health.sms || {}).lastHealthAt ? formatDate((health.sms || {}).lastHealthAt) : "health ثبت نشده"),
-                value: (health.sms || {}).enabled ? "فعال" : "خاموش",
-                tone: (health.sms || {}).lastHealthStatus === "error" ? "warn" : "accent"
-            }
-        ]);
-
-        var totals = (dashboard.activity || {}).totals || {};
-        renderMetricList("admin-activity-list", [
-            { title: "بازدید ۳۰ روز", meta: "کاربران واقعی و ربات‌ها تفکیک در account", value: formatNumber(totals.pageViews30d || 0), tone: "accent" },
-            { title: "ورود ۳۰ روز", meta: "loginهای ثبت‌شده", value: formatNumber(totals.logins30d || 0), tone: "accent" },
-            { title: "کاربران کل", meta: "همه ورودی‌های فعال", value: formatNumber(totals.totalUsers || 0), tone: "accent" }
-        ]);
-
-        var content = dashboard.content || {};
-        renderMetricList("admin-content-list", [
-            { title: "فایل‌های فعال", meta: "مرکز آپلود مالک", value: formatNumber((content.files || {}).active || 0), tone: "accent" },
-            { title: "Pasteها", meta: "تعداد pasteهای ثبت‌شده", value: formatNumber((content.pastes || {}).total || 0), tone: "accent" },
-            { title: "HTMLهای فعال", meta: "صفحه‌های public با لینک مستقیم", value: formatNumber((content.html || {}).active || 0), tone: "accent" }
-        ]);
-
-        renderErrors(errors);
-        renderLinks(dashboard.links || []);
-        renderAppearance(appearance);
+    function showGate(signedOut) {
+        show("admin-content", false);
+        show("admin-refresh", false);
+        if (signedOut) {
+            $("admin-gate-text").textContent = "برای دیدن این صفحه با حساب مالک وارد شوید.";
+            $("admin-gate-primary").textContent = "ورود به حساب";
+            $("admin-gate-primary").href = "/account/";
+        }
+        show("admin-gate", true);
     }
 
     function setLoading(loading) {
         var refresh = $("admin-refresh");
         if (refresh) {
-            refresh.disabled = !!loading;
-            refresh.textContent = loading ? "در حال دریافت..." : "بازیابی تنظیمات";
+            refresh.disabled = loading;
+            refresh.textContent = loading ? "در حال دریافت…" : "تازه‌سازی";
         }
+        show("admin-loading", loading && $("admin-content").hidden);
     }
+
+    var loadedOnce = false;
 
     function loadDashboard() {
         setLoading(true);
         setFeedback("");
         return requestDashboard().then(function (payload) {
             if (consumeUnauthorized(payload)) {
+                showGate(true);
+                return;
+            }
+            if (payload && payload.httpStatus === 403) {
+                showGate(false);
                 return;
             }
             if (!payload || !payload.success || !payload.dashboard) {
-                throw new Error((payload && payload.error) || "دریافت تنظیمات ظاهر سایت ناموفق بود.");
+                throw new Error((payload && payload.error) || "وضعیت سایت خوانده نشد.");
             }
-            renderDashboard(payload.dashboard);
+            var dashboard = payload.dashboard;
+            renderPending(dashboard.pending || {});
+            renderHealth(dashboard);
+            renderLinks(dashboard.links);
+            renderAppearance((dashboard.appearance || {}).site);
+            show("admin-content", true);
+            show("admin-refresh", true);
+            if (!loadedOnce) {
+                loadedOnce = true;
+                var target = window.location.hash === "#appearance" ? $("appearance") : null;
+                if (target && typeof target.scrollIntoView === "function") {
+                    target.scrollIntoView();
+                }
+            }
         }).catch(function (error) {
-            setFeedback(error && error.message ? error.message : "دریافت تنظیمات ظاهر سایت با خطا مواجه شد.");
+            show("admin-refresh", true);
+            setFeedback((error && error.message ? error.message : "وضعیت سایت خوانده نشد.") + " دوباره تلاش کنید.");
         }).finally(function () {
             setLoading(false);
+        });
+    }
+
+    function saveAppearance(event) {
+        event.preventDefault();
+        if (!appearanceLoaded) {
+            return;
+        }
+        var settings = readAppearanceForm();
+        setAppearanceBusy(true);
+        setAppearanceStatus("");
+        requestSaveAppearance(settings).then(function (payload) {
+            if (consumeUnauthorized(payload)) {
+                showGate(true);
+                return;
+            }
+            if (!payload || !payload.success) {
+                throw new Error((payload && payload.error) || "ذخیره نشد.");
+            }
+            renderAppearance((payload.appearance || {}).site || settings);
+            setAppearanceStatus("ذخیره شد.");
+            var auth = authApi();
+            if (auth && typeof auth.verifySession === "function") {
+                auth.verifySession({ attempts: 1 });
+            }
+        }).catch(function (error) {
+            setAppearanceStatus((error && error.message ? error.message : "ذخیره نشد.") + " دوباره تلاش کنید.");
+        }).finally(function () {
+            setAppearanceBusy(false);
         });
     }
 
@@ -424,32 +397,7 @@
         }
         var form = $("admin-appearance-form");
         if (form) {
-            form.addEventListener("submit", function (event) {
-                event.preventDefault();
-                var settings = readAppearanceForm();
-                var enabled = !!settings.bottomNavSwipeEnabled;
-                setAppearanceSaving(true);
-                renderAppearance({ bottomNavSwipeEnabled: enabled }, "در حال ذخیره...");
-                renderAppearance(settings, "در حال ذخیره...");
-                requestSaveAppearance(settings).then(function (payload) {
-                    if (consumeUnauthorized(payload)) {
-                        return;
-                    }
-                    if (!payload || !payload.success) {
-                        throw new Error((payload && payload.error) || "ذخیره تنظیمات ظاهر سایت ناموفق بود.");
-                    }
-                    var savedSettings = ((payload.appearance || {}).site) || settings;
-                    renderAppearance(settings, "تنظیمات ظاهر سایت ذخیره شد.");
-                    var auth = authApi();
-                    if (auth && typeof auth.verifySession === "function") {
-                        auth.verifySession({ attempts: 1 });
-                    }
-                }).catch(function (error) {
-                    renderAppearance({ bottomNavSwipeEnabled: enabled }, error && error.message ? error.message : "ذخیره تنظیمات ظاهر سایت ناموفق بود.");
-                }).finally(function () {
-                    setAppearanceSaving(false);
-                });
-            });
+            form.addEventListener("submit", saveAppearance);
         }
     }
 

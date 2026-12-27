@@ -1238,8 +1238,14 @@
             if (String(data.href).charAt(0) !== "/" || String(data.href).indexOf("//") === 0) {
                 return "";
             }
-            var draft = JSON.parse(window.sessionStorage.getItem(String(data.draftKey)) || "null");
-            if (!draft || !draft.started) {
+            /* Drafts belong to one account on this device; never offer someone else's. */
+            var owner = state.viewerKey ? ":u-" + state.viewerKey + ":" : ":guest:";
+            var draftKey = String(data.draftKey);
+            if (draftKey.indexOf(owner) < 0) {
+                return "";
+            }
+            var draft = JSON.parse(window.localStorage.getItem(draftKey) || window.sessionStorage.getItem(draftKey) || "null");
+            if (!draft || !(draft.started || Number(data.answered) > 0)) {
                 return "";
             }
             var total = Math.max(1, Number(data.total) || 1);
@@ -1494,7 +1500,8 @@
     }
 
     function setError(message) {
-        root.innerHTML = '<div class="exams-card exams-empty">' + escapeHtml(message || "بارگذاری انجام نشد.") + "</div>";
+        root.innerHTML = '<div class="exams-card exams-empty exams-empty--retry" role="alert"><p>' + escapeHtml(message || "بارگذاری انجام نشد.")
+            + '</p><button class="exam-btn exam-btn--primary" type="button" data-exams-retry>تلاش دوباره</button></div>';
     }
 
     function load() {
@@ -1511,6 +1518,7 @@
 
             state.catalog = payload.catalog;
             state.viewer = payload.viewer || null;
+            state.viewerKey = String(payload.viewerKey || "");
             normalizeViewState(true);
             render();
         }).catch(function (error) {
@@ -1521,6 +1529,10 @@
     }
 
     root.addEventListener("click", function (event) {
+        if (event.target.closest("[data-exams-retry]")) {
+            load();
+            return;
+        }
         var homeButton = event.target.closest("[data-go-home]");
         if (homeButton) {
             event.preventDefault();

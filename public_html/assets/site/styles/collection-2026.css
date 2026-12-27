@@ -103,8 +103,8 @@ body[data-buy-page="collection-pay"] .payment-collection-return code {
 }
 body[data-buy-page="collection-pay"] .payment-collection-return small { grid-column: 1 / -1; line-height: 1.7; }
 body[data-buy-page="collection-pay"] .payment-collection-return .forms-copy-mini {
-    width: 32px;
-    height: 32px;
+    width: 44px;
+    height: 44px;
     border-radius: 8px;
     border: 1px solid var(--border-color);
     background: none;

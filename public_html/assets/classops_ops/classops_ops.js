@@ -232,9 +232,10 @@
         }
     }
 
-    return Object.freeze({
+    // Not frozen: the page scripts add mountOperationsCenter to this object.
+    return {
         CONTRACT_VERSION, ACTIONS, FOUNDATION_CAPABILITIES, UI_LABELS, ClassOpsClient,
         buildIntent, confirmIntent, makeIdempotencyKey, diffItem, capabilityModel,
         studentViewModel, safePayload, uiLabel, toPersianDigits
-    });
+    };
 });

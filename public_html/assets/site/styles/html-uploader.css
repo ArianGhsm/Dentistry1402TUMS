@@ -63,7 +63,7 @@ body.html-uploader-page button {
     display: inline-flex;
     align-items: center;
     color: var(--hu-accent);
-    font-size: 0.72rem;
+    font-size: 0.75rem;
     font-weight: 900;
     line-height: 1.4;
 }
@@ -256,7 +256,7 @@ body.html-uploader-page button {
 }
 
 .hu-btn {
-    min-height: 42px;
+    min-height: 44px;
     border: 1px solid var(--hu-border);
     border-radius: 14px;
     background: var(--hu-surface-solid);
@@ -382,7 +382,7 @@ body.html-uploader-page button {
     background: var(--hu-surface-muted);
     border: 1px solid var(--hu-border);
     color: var(--hu-text-soft);
-    font-size: 0.68rem;
+    font-size: 0.75rem;
     font-weight: 840;
 }
 
@@ -418,7 +418,7 @@ body.html-uploader-page button {
 
 .hu-summary-card span {
     color: var(--hu-text-soft);
-    font-size: 0.7rem;
+    font-size: 0.75rem;
     font-weight: 840;
 }
 

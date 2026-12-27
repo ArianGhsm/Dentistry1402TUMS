@@ -371,6 +371,8 @@ function chat_legacy_state_path(): string
 }
 
 require_once __DIR__ . '/chat_media.php';
+require_once __DIR__ . '/chat_media_stream.php';
+require_once __DIR__ . '/chat_read_model.php';
 
 function chat_stream_url(): string
 {
@@ -608,10 +610,6 @@ function chat_ensure_storage(): void
     dent_ensure_directory(chat_media_originals_path());
     dent_ensure_directory(chat_media_previews_path());
     dent_ensure_directory(dirname(chat_presence_path()));
-
-    if (!isset($_SESSION['chat_rate_limit']) || !is_array($_SESSION['chat_rate_limit'])) {
-        $_SESSION['chat_rate_limit'] = [];
-    }
 }
 
 function chat_acquire_store_lock(): void
@@ -1843,7 +1841,7 @@ function chat_normalize_conversation_record(string $conversationId, array $conve
     $memberTags = [];
     foreach ($memberTagsRaw as $studentNumber => $tag) {
         $cleanStudentNumber = dent_normalize_student_number((string) $studentNumber);
-        if ($cleanStudentNumber === '' || !in_array($cleanStudentNumber, $memberStudentNumbers, true)) {
+        if ($cleanStudentNumber === '' || ($type !== 'class-group' && !in_array($cleanStudentNumber, $memberStudentNumbers, true))) {
             continue;
         }
 
@@ -2002,6 +2000,9 @@ function chat_normalize_forwarded_from_record($raw): ?array
 function chat_normalize_store(array $rawStore): array
 {
     $normalized = chat_new_store_base();
+    // The seeded class thread would change the stored order, and an order change means a rewrite on every read.
+    $normalized['conversations'] = [];
+    $normalized['messages'] = [];
     $maintenance = is_array($rawStore['maintenance'] ?? null)
         ? chat_default_maintenance_state($rawStore['maintenance'])
         : chat_default_maintenance_state();
@@ -4009,6 +4010,10 @@ function chat_poll_can_access(array $store, array $poll, array $user): bool
     if (chat_poll_can_manage($store, $poll, $user)) {
         return true;
     }
+    if (chat_poll_is_members_only($store, $poll)) {
+        $conversation = chat_get_conversation($store, (string) ($poll['conversationId'] ?? ''));
+        return $conversation !== null && chat_is_member($conversation, chat_actor_student_number($user));
+    }
 
     return chat_poll_user_matches_audience($poll, $user);
 }
@@ -4214,7 +4219,7 @@ function chat_poll_payload(array $store, array $poll, array $viewer, bool $withV
         'status' => $status,
         'audience' => [
             'mode' => $audience,
-            'label' => chat_poll_audience_label($audience),
+            'label' => chat_poll_is_members_only($store, $poll) ? 'اعضای همین گروه' : chat_poll_audience_label($audience),
             'discoverable' => $audience !== CHAT_POLL_AUDIENCE_LINK,
         ],
         'conversation' => $conversation,
@@ -4551,15 +4556,11 @@ function chat_mark_unread(array &$store, string $conversationId, string $student
             continue;
         }
 
-        if ($messageId <= $currentRead) {
-            return false;
-        }
-
         $targetRead = max(0, $messageId - 1);
         break;
     }
 
-    if ($targetRead === null || $targetRead === $currentRead) {
+    if ($targetRead === null || $targetRead >= $currentRead) {
         return false;
     }
 
@@ -5464,12 +5465,6 @@ function chat_ensure_direct_conversation(
             chat_put_conversation($store, $existing);
         }
 
-        if ($temporary && !chat_parse_bool($existing['temporary'] ?? false, false)) {
-            $existing['temporary'] = true;
-            $existing['updatedAt'] = time();
-            chat_put_conversation($store, $existing);
-        }
-
         if (!isset($store['messages'][$conversationId]) || !is_array($store['messages'][$conversationId])) {
             $store['messages'][$conversationId] = [];
         }
@@ -5601,7 +5596,8 @@ function chat_create_group_conversation(
             continue;
         }
 
-        if (dent_get_user_record($studentNumber) !== null) {
+        $record = dent_get_user_record($studentNumber);
+        if ($record !== null && chat_user_belongs_to_active_cohort($record)) {
             $memberList[$studentNumber] = $studentNumber;
         }
     }
@@ -5828,7 +5824,7 @@ function chat_append_message(
     }
 
     if (!$skipRateLimit) {
-        chat_apply_rate_limit($conversationId);
+        chat_apply_rate_limit($store, $conversationId, chat_actor_student_number($user));
     }
 
     $text = chat_sanitize_message_text($text);
@@ -5990,37 +5986,6 @@ function chat_require_conversation_for_user(array &$store, string $conversationI
     return chat_get_conversation($store, $conversationId) ?? $conversation;
 }
 
-function chat_apply_rate_limit(string $conversationId): void
-{
-    $windowSeconds = 10;
-    $maxMessages = 8;
-    $now = time();
-
-    $conversationId = chat_clean_conversation_id($conversationId);
-    if ($conversationId === '') {
-        $conversationId = 'global';
-    }
-
-    $rateLimitState = $_SESSION['chat_rate_limit'][$conversationId] ?? [
-        'startedAt' => 0,
-        'count' => 0,
-    ];
-
-    if (($now - (int) ($rateLimitState['startedAt'] ?? 0)) > $windowSeconds) {
-        $rateLimitState = [
-            'startedAt' => $now,
-            'count' => 0,
-        ];
-    }
-
-    $rateLimitState['count'] = (int) ($rateLimitState['count'] ?? 0) + 1;
-    $_SESSION['chat_rate_limit'][$conversationId] = $rateLimitState;
-
-    if ((int) $rateLimitState['count'] > $maxMessages) {
-        dent_error('تعداد ارسال پیام بیش از حد مجاز است. چند لحظه بعد دوباره تلاش کن.', 429);
-    }
-}
-
 function chat_parse_members_input($raw): array
 {
     if (is_array($raw)) {
@@ -6165,7 +6130,7 @@ function chat_create_poll(
             $store,
             $conversationId,
             $user,
-            '📊 ' . $question . "\n" . chat_poll_share_url($pollId),
+            '📊 ' . $question,
             null,
             'poll',
             $pollId
@@ -6398,7 +6363,7 @@ if ($action === 'media') {
     $variant = chat_clean_media_variant((string) ($_GET['variant'] ?? CHAT_MEDIA_VARIANT_ORIGINAL));
     $download = (string) ($_GET['download'] ?? '0') === '1';
 
-    $store = chat_load_store();
+    $store = chat_load_store_for_read();
     $attachment = chat_get_attachment($store, $attachmentId);
     if ($attachment === null) {
         dent_error('فایل موردنظر پیدا نشد.', 404);
@@ -6408,12 +6373,15 @@ if ($action === 'media') {
         dent_error('به این فایل دسترسی ندارید.', 403);
     }
 
-    $attachmentChanged = chat_sync_attachment_file_flags($attachment);
-    if ($attachmentChanged) {
-        chat_put_attachment($store, $attachment);
-        chat_sync_media_health($store, false);
-        chat_save_store($store);
+    if (chat_sync_attachment_file_flags($attachment)) {
+        $store = chat_load_store();
         $attachment = chat_get_attachment($store, $attachmentId) ?? $attachment;
+        if (chat_sync_attachment_file_flags($attachment)) {
+            chat_put_attachment($store, $attachment);
+            chat_sync_media_health($store, false);
+            chat_save_store($store);
+        }
+        chat_release_store_lock();
     }
 
     if ($variant === CHAT_MEDIA_VARIANT_PREVIEW
@@ -6513,15 +6481,9 @@ if ($action === 'directory') {
         if (!is_array($record) || !chat_user_belongs_to_active_cohort($record)) {
             continue;
         }
-        $profile = is_array($user['profile'] ?? null) ? $user['profile'] : dent_default_profile();
-        $user['avatarUrl'] = chat_avatar_display_url(
-            (string) (($profile['avatarUrl'] ?? '') ?: ''),
-            (string) ($user['studentNumber'] ?? '')
-        );
-        $user['about'] = (string) (($profile['about'] ?? ($profile['bio'] ?? '')) ?: '');
-        $user['canModerateChat'] = chat_user_can_moderate_active_cohort($record);
-        $user['isRepresentative'] = chat_user_can_moderate_active_cohort($record) && empty($user['isOwner']);
-        $users[] = $user;
+        $entry = chat_public_user_payload($record);
+        $entry['isRepresentative'] = $entry['canModerateChat'] && !$entry['isOwner'];
+        $users[] = $entry;
     }
 
     dent_json_response([
@@ -6538,7 +6500,7 @@ if ($action === 'listPolls') {
         dent_error('دسترسی این بخش فقط برای مالک و نماینده فعال است.', 403);
     }
 
-    $store = chat_load_store();
+    $store = chat_load_store_for_read();
 
     dent_json_response([
         'success' => true,
@@ -6550,7 +6512,7 @@ if ($action === 'listPolls') {
 
 if ($action === 'activePolls') {
     $user = chat_require_user();
-    $store = chat_load_store();
+    $store = chat_load_store_for_read();
     $polls = chat_list_active_polls_for_user($store, $user);
 
     dent_json_response([
@@ -6613,7 +6575,7 @@ if ($action === 'poll') {
         dent_error('شناسه نظرسنجی نامعتبر است.', 422);
     }
 
-    $store = chat_load_store();
+    $store = chat_load_store_for_read();
     $poll = chat_get_poll($store, $pollId);
     if ($poll === null) {
         dent_error('نظرسنجی پیدا نشد.', 404);
@@ -6767,8 +6729,12 @@ if ($action === 'startDirect') {
         dent_error('کاربر مقصد برای گفت‌وگوی خصوصی نامعتبر است.', 422);
     }
 
-    if (dent_get_user_record($peerStudentNumber) === null) {
+    $peerRecord = dent_get_user_record($peerStudentNumber);
+    if ($peerRecord === null) {
         dent_error('کاربر مقصد پیدا نشد.', 404);
+    }
+    if (!chat_user_belongs_to_active_cohort($peerRecord)) {
+        dent_error('این کاربر در پیام‌رسان ورودی شما نیست و پیام به او نمی‌رسد.', 422);
     }
 
     $store = chat_load_store();
@@ -7063,7 +7029,7 @@ if ($action === 'threadNavigator') {
         dent_error('شناسه گفتگو نامعتبر است.', 422);
     }
 
-    $store = chat_load_store();
+    $store = chat_load_store_for_read();
     $conversation = chat_require_conversation_for_user($store, $conversationId, $user);
     $studentNumber = chat_actor_student_number($user);
     if (
@@ -7091,7 +7057,7 @@ if ($action === 'messageSearch') {
         dent_error('شناسه گفتگو نامعتبر است.', 422);
     }
 
-    $store = chat_load_store();
+    $store = chat_load_store_for_read();
     $conversation = chat_require_conversation_for_user($store, $conversationId, $user);
     $studentNumber = chat_actor_student_number($user);
     if (
@@ -7118,7 +7084,7 @@ if ($action === 'threadContext') {
         dent_error('شناسه پیام یا گفتگو نامعتبر است.', 422);
     }
 
-    $store = chat_load_store();
+    $store = chat_load_store_for_read();
     $conversation = chat_require_conversation_for_user($store, $conversationId, $user);
     $studentNumber = chat_actor_student_number($user);
     if (
@@ -7233,7 +7199,7 @@ if ($action === 'messageReceipts') {
         dent_error('شناسه پیام یا گفتگو نامعتبر است.', 422);
     }
 
-    $store = chat_load_store();
+    $store = chat_load_store_for_read();
     $conversation = chat_require_conversation_for_user($store, $conversationId, $user);
     $messages = chat_get_messages($store, $conversationId);
     $index = chat_find_message_index($messages, $messageId);
@@ -7257,7 +7223,7 @@ if ($action === 'messageReactions') {
         dent_error('شناسه پیام، گفتگو یا واکنش نامعتبر است.', 422);
     }
 
-    $store = chat_load_store();
+    $store = chat_load_store_for_read();
     chat_require_conversation_for_user($store, $conversationId, $user);
     $messages = chat_get_messages($store, $conversationId);
     $index = chat_find_message_index($messages, $messageId);
@@ -7511,7 +7477,8 @@ if ($action === 'addMembers') {
     $added = 0;
     foreach ($members as $member) {
         $studentNumber = dent_normalize_student_number((string) $member);
-        if ($studentNumber === '' || dent_get_user_record($studentNumber) === null || isset($memberList[$studentNumber])) {
+        $record = $studentNumber === '' ? null : dent_get_user_record($studentNumber);
+        if ($record === null || isset($memberList[$studentNumber]) || !chat_user_belongs_to_active_cohort($record)) {
             continue;
         }
         $memberList[$studentNumber] = true;
@@ -7730,29 +7697,19 @@ if ($action === 'stream') {
 
 if ($action === 'navSummary') {
     $user = chat_require_user();
-    dent_release_session_lock();
-    $store = chat_load_store();
-    $savedConversationChanged = false;
+    $store = chat_load_store_for_read(chat_actor_student_number($user));
     $viewerStudentNumber = chat_actor_student_number($user);
-    if ($viewerStudentNumber !== '') {
-        chat_ensure_saved_conversation($store, $viewerStudentNumber, $savedConversationChanged);
-        if ($savedConversationChanged) {
-            chat_save_store($store);
-        }
-    }
-    $conversations = chat_conversation_summaries_for_user($store, $user);
     $unreadCount = 0;
     $activeCount = 0;
-    foreach ($conversations as $conversation) {
-        if (!is_array($conversation)) {
-            continue;
-        }
-        $viewerState = is_array($conversation['viewerState'] ?? null) ? $conversation['viewerState'] : [];
-        if (!empty($viewerState['archived'])) {
+    foreach (chat_user_visible_conversation_ids($store, $user) as $conversationId) {
+        $conversation = chat_get_conversation($store, $conversationId);
+        if ($conversation === null || (empty($conversation['mandatory'])
+            && chat_is_member($conversation, $viewerStudentNumber)
+            && chat_is_conversation_archived_for_user($store, $conversationId, $viewerStudentNumber))) {
             continue;
         }
         $activeCount++;
-        $unreadCount += max(0, (int) ($conversation['unreadCount'] ?? 0));
+        $unreadCount += chat_unread_count($store, $conversation, $viewerStudentNumber);
     }
 
     dent_json_response([
@@ -7766,15 +7723,7 @@ if ($action === 'navSummary') {
 
 if ($action === 'sync' || $action === 'fetch') {
     $user = chat_require_user();
-    $store = chat_load_store();
-    $savedConversationChanged = false;
-    $viewerStudentNumber = chat_actor_student_number($user);
-    if ($viewerStudentNumber !== '') {
-        chat_ensure_saved_conversation($store, $viewerStudentNumber, $savedConversationChanged);
-        if ($savedConversationChanged) {
-            chat_save_store($store);
-        }
-    }
+    $store = chat_load_store_for_read(chat_actor_student_number($user));
 
     $requestedConversationId = chat_clean_conversation_id((string) ($_GET['conversationId'] ?? $_POST['conversationId'] ?? ''));
     if ($requestedConversationId !== '') {
@@ -7830,6 +7779,10 @@ if ($action === 'sync' || $action === 'fetch') {
             }
         }
     }
+    $window = chat_thread_window_sync($store, $allMessages, $full ? 0 : $sinceId, $beforeId, $messages);
+    if ($window['messages'] !== null) {
+        $messages = $window['messages'];
+    }
     $oldestMessageId = null;
     if ($messages !== []) {
         $firstMessage = $messages[0];
@@ -7857,14 +7810,14 @@ if ($action === 'sync' || $action === 'fetch') {
             'returnedCount' => count($messages),
             'totalCount' => count($allMessages),
             'firstUnreadMessageId' => chat_first_unread_message_id($store, $activeConversationId, $viewerStudentNumber),
-        ],
+        ] + $window['page'],
         'state' => is_array($conversation['settings'] ?? null)
             ? chat_default_settings($conversation['settings'])
             : chat_default_settings(),
         'presence' => $presenceBundle,
         'transport' => [
             'mode' => 'polling',
-            'intervalMs' => 5000,
+            'intervalMs' => 6000,
         ],
         'limitations' => [
             'realtime' => false,
@@ -7961,7 +7914,7 @@ if ($action === 'forwardMessages') {
         dent_error('هیچ پیام معتبری برای فوروارد پیدا نشد.', 404);
     }
 
-    chat_apply_rate_limit($targetConversationId);
+    chat_apply_rate_limit($store, $targetConversationId, chat_actor_student_number($user));
 
     $createdMessages = [];
     foreach ($forwardQueue as $sourceMessage) {
@@ -8068,8 +8021,9 @@ if ($action === 'edit') {
         dent_error('پیام پیدا نشد.', 404);
     }
 
-    if (!chat_can_manage_message($conversation, $user, $messages[$index])) {
-        dent_error('اجازه ویرایش این پیام را ندارید.', 403);
+    // Managers may remove a message, but nobody may change the words of another person.
+    if (dent_normalize_student_number((string) ($messages[$index]['senderStudentNumber'] ?? '')) !== chat_actor_student_number($user)) {
+        dent_error('فقط فرستنده می‌تواند متن پیام را ویرایش کند.', 403);
     }
 
     $messages[$index]['text'] = $text;
@@ -8112,6 +8066,7 @@ if ($action === 'delete') {
     }
 
     chat_delete_message_attachments($store, $conversationId, $messageId);
+    chat_close_polls_of_deleted_messages($store, [$messages[$index]], $user);
     array_splice($messages, $index, 1);
     chat_put_messages($store, $conversationId, $messages);
     chat_save_store($store);
@@ -8160,6 +8115,7 @@ if ($action === 'batchDeleteMessages') {
         }
 
         chat_delete_message_attachments($store, $conversationId, $messageId);
+        chat_close_polls_of_deleted_messages($store, [$message], $user);
         $deletedIds[] = $messageId;
     }
 
@@ -8329,6 +8285,9 @@ if ($action === 'react') {
             unset($reactionMeta[$emoji][$studentNumber]);
         }
     } else {
+        if (!chat_reaction_allowed_for_conversation($conversation, $emoji)) {
+            dent_error('این واکنش در تنظیمات گفتگو مجاز نیست.', 403);
+        }
         $emojiUsers[] = $studentNumber;
         sort($emojiUsers, SORT_STRING);
         if (!isset($reactionMeta[$emoji]) || !is_array($reactionMeta[$emoji])) {

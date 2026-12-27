@@ -1215,7 +1215,8 @@
             window.cancelAnimationFrame(state.renderFrame);
             state.renderFrame = 0;
         }
-        root.innerHTML = emptyStateHtml(message || "بارگذاری انجام نشد.");
+        root.innerHTML = '<div class="exams-card exams-empty exams-empty--retry" role="alert"><p>' + escapeHtml(message || "بارگذاری انجام نشد.")
+            + '</p><button class="exam-btn exam-btn--primary" type="button" data-exams-retry>تلاش دوباره</button></div>';
     }
 
     function load() {
@@ -1240,6 +1241,10 @@
     }
 
     root.addEventListener("click", function (event) {
+        if (event.target.closest("[data-exams-retry]")) {
+            load();
+            return;
+        }
         var addDiscountButton = event.target.closest("[data-exams-add-discount]");
         if (addDiscountButton) {
             var ownerFormForAdd = root.querySelector("#exams-owner-form");

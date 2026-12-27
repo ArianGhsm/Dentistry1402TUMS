@@ -16,6 +16,8 @@
         result: null,
         loading: false
     };
+    var recheckTimer = null;
+    var rechecks = 0;
 
     function escapeHtml(value) {
         return String(value == null ? "" : value).replace(/[&<>"]/g, function (char) {
@@ -217,10 +219,13 @@
         var paid = !!collection.paid || !!(result && result.status === "success");
         if (paid) {
             resultHtml = '<div class="buy-alert buy-alert--success">' + escapeHtml(collection.successMessage || "پرداخت شما تایید شده است.") + "</div>";
+        } else if (awaitingGateway()) {
+            resultHtml = '<div class="buy-alert" role="status"><p>' + escapeHtml(result.message || "") + '</p><button class="buy-secondary-btn" type="button" data-collection-recheck="true">بررسی دوباره</button></div>';
         } else if (result && result.status && result.status !== "success") {
             resultHtml = '<div class="buy-alert buy-alert--error">' + escapeHtml(result.message || collection.failureMessage || "پرداخت تایید نشد.") + "</div>";
         }
-        var disabled = String(collection.status || "") !== "active" || paid;
+        var inactive = String(collection.status || "") !== "active";
+        var disabled = inactive || paid || awaitingGateway();
         var image = String(collection.imageUrl || "").trim();
         root.innerHTML = [
             '<section class="payment-collection-card">',
@@ -232,7 +237,7 @@
             "  </div>",
             '  <div class="payment-collection-amount">' + escapeHtml(money(collection.amount || 0)) + "</div>",
             resultHtml,
-            disabled && !collection.paid ? '<div class="buy-alert buy-alert--error">این لینک پرداخت در حال حاضر فعال نیست.</div>' : "",
+            inactive && !paid ? '<div class="buy-alert buy-alert--error">این لینک پرداخت در حال حاضر فعال نیست.</div>' : "",
             '  <form id="payment-collection-form" class="payment-collection-form" novalidate>',
             collectionPayerFields(collection),
             '    <div class="payment-collection-return"><span>نشانی بازگشت پس از پرداخت</span><code dir="ltr">' + escapeHtml(collectionReturnUrl()) + '</code><button class="forms-copy-mini" type="button" data-copy-collection-return="' + escapeHtml(collectionReturnUrl()) + '" aria-label="کپی نشانی بازگشت">⧉</button><small>پس از پرداخت، روی اتمام پرداخت بزنید و به همین صفحه برگردید تا پیام تایید را ببینید.</small></div>',
@@ -242,6 +247,26 @@
             "  </form>",
             "</section>"
         ].join("");
+    }
+
+    /* The payer is back but the gateway has not answered yet: a second payment could take the money twice. */
+    function awaitingGateway() {
+        return !!state.result && state.result.status === "pending" && !!state.result.awaitingGateway;
+    }
+
+    async function loadResult() {
+        window.clearTimeout(recheckTimer);
+        if (!paymentOrderToken) return;
+        var response = await apiGet("publicOrderResult", { orderToken: paymentOrderToken });
+        if (response && response.success && response.order) {
+            state.result = response.order;
+        }
+        if (awaitingGateway() && rechecks < 12) {
+            rechecks += 1;
+            recheckTimer = window.setTimeout(function () {
+                loadResult().then(renderCollection);
+            }, 8000);
+        }
     }
 
     function setFeedback(message, kind) {
@@ -281,15 +306,11 @@
                 throw new Error((response && response.error) || "بارگذاری لینک پرداخت انجام نشد.");
             }
             state.collection = response.collection;
-            if (paymentOrderToken) {
-                var resultResponse = await apiGet("publicOrderResult", { orderToken: paymentOrderToken });
-                if (resultResponse && resultResponse.success && resultResponse.order) {
-                    state.result = resultResponse.order;
-                }
-            }
+            await loadResult();
             renderCollection();
         } catch (error) {
-            root.innerHTML = '<div class="buy-empty">' + escapeHtml(error && error.message ? error.message : "بارگذاری انجام نشد.") + "</div>";
+            root.innerHTML = '<div class="buy-empty" role="alert"><p>' + escapeHtml(error && error.message ? error.message : "بارگذاری انجام نشد.") +
+                '</p><button class="buy-secondary-btn" type="button" data-collection-retry="true">تلاش دوباره</button></div>';
         } finally {
             state.loading = false;
         }
@@ -349,6 +370,14 @@
     }
 
     root.addEventListener("click", function (event) {
+        if (event.target && event.target.closest("[data-collection-retry]")) {
+            loadCollection();
+            return;
+        }
+        if (event.target && event.target.closest("[data-collection-recheck]")) {
+            loadResult().then(renderCollection);
+            return;
+        }
         var copyButton = event.target && event.target.closest("[data-copy-collection-return]");
         if (!copyButton) return;
         copyText(copyButton.getAttribute("data-copy-collection-return")).then(function () {
@@ -361,6 +390,15 @@
     root.addEventListener("submit", function (event) {
         if (event.target && event.target.id === "payment-collection-form") {
             submitPayment(event);
+        }
+    });
+
+    window.addEventListener("pageshow", function (event) {
+        /* Back from the gateway page: the browser may restore this page with its button still locked. */
+        var button = event.persisted ? root.querySelector("#payment-collection-form button[type='submit']") : null;
+        if (button && state.collection && String(state.collection.status || "") === "active" && !state.collection.paid && !awaitingGateway()) {
+            button.disabled = false;
+            setFeedback("", "");
         }
     });
 
