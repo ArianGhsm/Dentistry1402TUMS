@@ -25,7 +25,7 @@
     <link rel="stylesheet" href="/assets/site/styles/chat.css?v=20260916-p4-css1">
     <link rel="stylesheet" href="/assets/site/styles/chat-messenger.css?v=20260916-p4-css1">
     <link rel="stylesheet" href="/assets/site/styles/chat-enhancements.css?v=20260916-p4-css1">
-    <link rel="stylesheet" href="/assets/site/styles/chat-2026.css?v=20261112-clinic1">
+    <link rel="stylesheet" href="/assets/site/styles/chat-2026.css?v=20261227-look1">
 </head>
 <body class="chat-page" data-shell="off">
     <div class="background-overlay" aria-hidden="true"></div>
@@ -56,16 +56,14 @@
         <main class="chat-app__main">
             <section id="boot-box" class="chat-login-panel" aria-live="polite">
                 <div class="chat-login-head">
-                    <span class="chat-login-kicker">نشست</span>
                     <h2 class="chat-login-title">در حال آماده‌سازی پیام‌رسان</h2>
                     <p id="boot-text" class="chat-login-text">در حال بازیابی نشست...</p>
                 </div>
             </section>
 
             <section id="login-box" class="chat-login-panel site-login-guard" hidden data-auth-guard data-auth-guard-home="/app/">
-                <span class="site-login-guard__eyebrow">ورود لازم است</span>
-                <h2 class="site-login-guard__title">برای مشاهده این بخش باید وارد حساب شوید</h2>
-                <p class="site-login-guard__text">برای حفظ حقوق دانشجویان، برای مشاهده این بخش باید وارد حساب کاربری خود در سایت شوید. می توانید از سایر بخش های سایت که نیاز به ورود ندارند، استفاده کنید.</p>
+                <h2 class="site-login-guard__title">برای دیدن پیام‌ها وارد شوید</h2>
+                <p class="site-login-guard__text">پیام‌رسان فقط برای اعضای کلاس‌هاست. با همان حساب سایت وارد شوید.</p>
 
                 <div class="site-login-guard__actions chat-guard-actions">
                     <a class="chat-login-btn" href="/account/?returnTo=%2Fchat%2F">ورود به حساب کاربری</a>
@@ -173,43 +171,23 @@
                 <section class="thread-pane" id="thread-pane">
                     <div class="thread-placeholder" id="thread-placeholder">
                         <div class="thread-placeholder__shell">
-                            <span class="thread-placeholder__eyebrow">Dentistry 1402 Chat Suite</span>
-                            <strong>یک گفتگو را انتخاب کن</strong>
-                            <span class="thread-placeholder__lead">از کلاس اجباری شروع کن، یک پیام خصوصی بساز، یا گروه/کانال جدید را راه‌اندازی کن.</span>
-                            <div class="thread-placeholder__stats" aria-hidden="true">
-                                <div class="thread-placeholder__stat">
-                                    <b id="placeholder-active-count" data-digit-locale="latin">۰</b>
-                                    <span>گفت‌وگوی فعال</span>
-                                </div>
-                                <div class="thread-placeholder__stat">
-                                    <b id="placeholder-unread-count" data-digit-locale="latin">۰</b>
-                                    <span>پیام خوانده‌نشده</span>
-                                </div>
-                                <div class="thread-placeholder__stat">
-                                    <b id="placeholder-class-label">کلاس اجباری</b>
-                                    <span>برای شروع سریع</span>
-                                </div>
-                            </div>
+                            <strong class="thread-placeholder__title">یک گفت‌وگو را باز کن</strong>
                             <div class="thread-placeholder__actions">
-                                <button class="thread-placeholder__action" type="button" data-placeholder-action="saved">
-                                    <span class="thread-placeholder__action-kicker">Keep</span>
-                                    <strong>پیام‌های ذخیره‌شده</strong>
-                                    <span>یادداشت شخصی، فورواردها و پیام‌هایی که فقط برای خودت می‌مانی.</span>
-                                </button>
                                 <button class="thread-placeholder__action" type="button" data-placeholder-action="mandatory">
-                                    <span class="thread-placeholder__action-kicker">Quick Start</span>
-                                    <strong>ورود به کلاس اجباری</strong>
-                                    <span>نخستین گفت‌وگوی اجباری را باز کن.</span>
+                                    <strong>گفت‌وگوی کلاس</strong>
+                                    <span>پیام‌ها و اطلاعیه‌های کلاس</span>
                                 </button>
                                 <button class="thread-placeholder__action" type="button" data-placeholder-action="dm">
-                                    <span class="thread-placeholder__action-kicker">Direct</span>
-                                    <strong>شروع پیام خصوصی</strong>
-                                    <span>برای دانشجو جدید درگاه DM را باز کن.</span>
+                                    <strong>پیام خصوصی</strong>
+                                    <span>به یکی از هم‌کلاسی‌ها پیام بده</span>
                                 </button>
                                 <button class="thread-placeholder__action" type="button" data-placeholder-action="group">
-                                    <span class="thread-placeholder__action-kicker">Collaborate</span>
                                     <strong>ساخت گروه یا کانال</strong>
-                                    <span>برای کار کلاسی یا هماهنگی، گروه بساز.</span>
+                                    <span>برای یک کار کلاسی یا هماهنگی</span>
+                                </button>
+                                <button class="thread-placeholder__action" type="button" data-placeholder-action="saved">
+                                    <strong>پیام‌های ذخیره‌شده</strong>
+                                    <span>یادداشت‌هایی که فقط خودت می‌بینی</span>
                                 </button>
                             </div>
                         </div>

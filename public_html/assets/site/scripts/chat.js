@@ -861,9 +861,6 @@
   var threadPlaceholder = $("thread-placeholder");
   var threadShell = $("thread-shell");
   var chatDropOverlay = $("chat-drop-overlay");
-  var placeholderActiveCount = $("placeholder-active-count");
-  var placeholderUnreadCount = $("placeholder-unread-count");
-  var placeholderClassLabel = $("placeholder-class-label");
   var placeholderActionButtons = Array.from(document.querySelectorAll("[data-placeholder-action]"));
 
   var connectionBadge = $("connection-badge");
@@ -3145,24 +3142,8 @@
   }
 
   function updateThreadPlaceholderUi() {
-    var buckets = splitConversationBuckets(state.conversations);
-    var activeTotal = buckets.active.length;
-    var unread = buckets.active.reduce(function (count, item) {
-      return count + Math.max(0, Math.floor(toNumber(item && item.unreadCount, 0)));
-    }, 0);
     var primaryConversation = primaryMandatoryConversation();
 
-    if (placeholderActiveCount) {
-      placeholderActiveCount.textContent = activeTotal.toLocaleString("fa-IR");
-    }
-    if (placeholderUnreadCount) {
-      placeholderUnreadCount.textContent = unread.toLocaleString("fa-IR");
-    }
-    if (placeholderClassLabel) {
-      placeholderClassLabel.textContent = primaryConversation
-        ? snippet(toText(primaryConversation.title), 32)
-        : "کلاس اجباری";
-    }
     placeholderActionButtons.forEach(function (button) {
       if (button.getAttribute("data-placeholder-action") === "mandatory") {
         button.disabled = !primaryConversation;
@@ -8691,9 +8672,9 @@
 
   function autosizeComposer() {
     if (!chatTextEl) return;
-    chatTextEl.style.height = "auto";
-    var nextHeight = clamp(chatTextEl.scrollHeight, 38, isMobileViewport() ? 156 : 184);
-    chatTextEl.style.height = nextHeight + "px";
+    chatTextEl.style.setProperty("height", "auto", "important");
+    var nextHeight = clamp(chatTextEl.scrollHeight, 44, isMobileViewport() ? 156 : 172);
+    chatTextEl.style.setProperty("height", nextHeight + "px", "important");
     syncComposerDraftState();
   }
 
