@@ -317,19 +317,20 @@ function payments_order_settle(int $orderId, string $authority, array $verifyRes
 function payments_order_ask_gateway(array $order, string $snapshotKey, array $options = [], ?array &$verifyResult = null): array
 {
     $orderId = (int) ($order['id'] ?? 0);
-    $authorities = array_slice(payments_order_known_authorities($order), 0, 4);
+    $authorities = payments_order_known_authorities($order); // The current attempt and the archived ones (six at most).
     if ($orderId <= 0 || $authorities === [] || (string) ($order['status'] ?? '') === PAYMENTS_ORDER_STATUS_SUCCESS) {
         return $order;
     }
 
     $decidingAuthority = $authorities[0];
     $verifyResult = null;
-    foreach ($authorities as $authority) {
+    $unclearInRow = 0;
+    foreach ($authorities as $position => $authority) {
         $answer = payments_gateway_verify_payment((string) ($order['gateway'] ?? ''), $order, [
             'authority' => $authority,
             'trackId' => $authority,
             'status' => (string) ($options['gatewayStatus'] ?? 'ok'),
-            'timeoutSeconds' => (int) ($options['timeoutSeconds'] ?? 15),
+            'timeoutSeconds' => $position === 0 ? (int) ($options['timeoutSeconds'] ?? 15) : min(6, (int) ($options['timeoutSeconds'] ?? 15)),
         ]);
         payments_log_gateway_event(str_replace('_', '-', $snapshotKey), [
             'orderId' => $orderId,
@@ -342,8 +343,9 @@ function payments_order_ask_gateway(array $order, string $snapshotKey, array $op
             $verifyResult = $answer;
             $decidingAuthority = $authority;
         }
-        if ($verified) {
-            break;
+        $unclearInRow = !empty($answer['inconclusive']) ? $unclearInRow + 1 : 0;
+        if ($verified || $unclearInRow >= 2) {
+            break; // Paid, or the gateway is not answering: an unclear result closes nothing and is asked again.
         }
     }
     payments_order_check_remember($order, $decidingAuthority, $verifyResult);
