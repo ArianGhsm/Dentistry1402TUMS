@@ -108,22 +108,27 @@ function chat_thread_window_sync(array $store, array $allMessages, int $sinceId,
     ]];
 }
 
-/** Eight messages in ten seconds per conversation, counted from the stored messages themselves. */
+/** Eight sends in ten seconds per conversation, counted from the stored messages; one forward of many messages is one send. */
 function chat_apply_rate_limit(array $store, string $conversationId, string $studentNumber): void
 {
     $messages = chat_get_messages($store, $conversationId);
     $threshold = time() - 10;
     $recent = 0;
+    $forwardBatches = [];
     for ($index = count($messages) - 1; $index >= 0; $index--) {
         if ((int) ($messages[$index]['ts'] ?? 0) <= $threshold) {
             break;
         }
-        if (empty($messages[$index]['forwardedFrom'])
-            && dent_normalize_student_number((string) ($messages[$index]['senderStudentNumber'] ?? '')) === $studentNumber) {
+        if (dent_normalize_student_number((string) ($messages[$index]['senderStudentNumber'] ?? '')) !== $studentNumber) {
+            continue;
+        }
+        if (empty($messages[$index]['forwardedFrom'])) {
             $recent++;
+        } else {
+            $forwardBatches[(int) $messages[$index]['ts']] = true;
         }
     }
-    if ($recent >= 8) {
+    if ($recent + count($forwardBatches) >= 8) {
         dent_error('تعداد ارسال پیام بیش از حد مجاز است. چند لحظه بعد دوباره تلاش کن.', 429, ['retryAfterSeconds' => 10]);
     }
 }
