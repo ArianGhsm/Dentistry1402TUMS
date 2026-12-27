@@ -1974,6 +1974,7 @@
     if (isMobileViewport()) {
       setMobileView("thread");
     }
+    scheduleAutoMarkRead();
   }
 
   function updateFabVisibility() {
@@ -3782,6 +3783,10 @@
     if (!conversation || !message) return false;
     if (message.studentNumber && message.studentNumber === state.me.studentNumber) return true;
     return !!(conversation.permissions && conversation.permissions.canManageConversation);
+  }
+
+  function canEditMessage(message) {
+    return !!(message && message.studentNumber && message.studentNumber === state.me.studentNumber);
   }
 
   function canPinMessage() {
@@ -6020,6 +6025,7 @@
       messagesEl.innerHTML = "";
       state.lastMessageId = 0;
       state.oldestMessageId = 0;
+      threadWindow.reset();
     } else {
       Array.from(messagesEl.querySelectorAll(".msg-item[data-mid]")).forEach(function (node) {
         if (!node || !node.dataset || !node.dataset.mid) return;
@@ -6059,6 +6065,7 @@
 
     var ordered = messageList();
     state.oldestMessageId = ordered.length ? ordered[0].id : 0;
+    if (!prepend && !forceReplace) threadWindow.restoreOrder(list.map(function (message) { return message && message.id; }));
 
     updateMessageGroups();
     renderUnreadDivider();
@@ -6581,7 +6588,7 @@
       }));
     }
 
-    if (canManageMessage(message)) {
+    if (canEditMessage(message)) {
       contextActions.appendChild(contextAction("ویرایش", "ویرایش پیام", function () {
         openEditPrompt(message);
         closeContextMenu();
@@ -8697,6 +8704,9 @@
     document.body.classList.toggle("chat-composer-has-draft", hasText || hasAttachment);
   }
 
+  var threadWindow = window.Dent1402ChatThreadWindow.create({
+    state: state, messagesEl: messagesEl, messageList: messageList, removeMessageFromDom: removeMessageFromDom
+  });
   var realtimeTransport = window.Dent1402ChatRealtimeTransport.create({
     CHAT_PRESENCE_HEARTBEAT_MS: CHAT_PRESENCE_HEARTBEAT_MS,
     CHAT_STREAM_RETRY_MS: CHAT_STREAM_RETRY_MS,
@@ -8717,6 +8727,7 @@
     setConversationReadStateById: setConversationReadStateById,
     state: state,
     syncConversation: syncConversation,
+    isThreadOnScreen: function () { return !isMobileViewport() || (chatApp && chatApp.dataset.mobileView === "thread"); },
     toNumber: toNumber
   });
   var clearStreamRetryTimer = realtimeTransport.clearStreamRetryTimer;
@@ -8730,6 +8741,7 @@
   var scheduleRealtimeReconnect = realtimeTransport.scheduleRealtimeReconnect;
   var sendPresenceHeartbeat = realtimeTransport.sendPresenceHeartbeat;
   var schedulePresenceHeartbeat = realtimeTransport.schedulePresenceHeartbeat;
+  var keepPresenceFresh = realtimeTransport.keepPresenceFresh;
   var clearTypingActivity = realtimeTransport.clearTypingActivity;
   var handleComposerTypingActivity = realtimeTransport.handleComposerTypingActivity;
   var startRealtimeStream = realtimeTransport.startRealtimeStream;
@@ -8774,6 +8786,7 @@
     if (requestedConversationId) {
       requestPayload.conversationId = requestedConversationId;
     }
+    threadWindow.addRequestParams(requestPayload, requestedConversationId, isOlderPage);
 
     var token = ++state.requestToken;
 
@@ -8866,7 +8879,7 @@
       var active = activeConversation();
       updateMuteUi(active && active.settings ? active.settings : { muted: false });
       refreshTransportBinding();
-      schedulePresenceHeartbeat(0);
+      keepPresenceFresh();
 
       if (!hasActiveConversation) {
         clearThreadState();
@@ -8901,6 +8914,7 @@
         state.unreadDividerMessageId = Math.max(0, Math.floor(toNumber(page.firstUnreadMessageId, 0)));
       }
 
+      normalizedMessages = threadWindow.reconcile(normalizedMessages, page);
       appendMessages(normalizedMessages, {
         replaceAll: !isOlderPage && (forceFull || Number(requestPayload.sinceId) <= 0),
         prepend: isOlderPage,
@@ -8908,6 +8922,7 @@
         smooth: !forceFull && !isOlderPage,
         markNew: !forceFull && !isOlderPage
       });
+      threadWindow.accept(page, state.activeConversationId, isOlderPage);
       if (!isOlderPage && !forceFull && Number(requestPayload.sinceId) > 0) {
         var hasImportantMention = normalizedMessages.some(function (message) {
           return !!(message && message.viewerImportantMentioned && message.studentNumber !== state.me.studentNumber);
@@ -8997,6 +9012,7 @@
       setComposerStatus("", "");
     }
 
+    state.keepUnreadConversationId = "";
     setThreadVisible(true);
     renderConversationList();
     updateThreadHead();
@@ -9220,6 +9236,8 @@
     updateMobileNav();
     updateConversationFilterTabs();
 
+    // A link to one conversation or message (mention, notification) opens the thread itself on a phone too.
+    if ((state.initialMessageId > 0 || state.initialConversationId) && isMobileViewport()) setMobileView("thread");
     var hydratedFromCache = hydrateFastChatCache();
     if (hydratedFromCache) {
       await yieldChatFrame();
@@ -10386,8 +10404,8 @@
       }
 
       if (opts.text == null) {
-        chatTextEl.value = "";
         clearComposerDraft(conversation.id);
+        if (state.activeConversationId === conversation.id) chatTextEl.value = threadWindow.remainingDraft(chatTextEl.value, text);
       }
       autosizeComposer();
       closeMentionSuggestions();
@@ -10405,8 +10423,8 @@
           var queuedEntry = queueOfflineChatSend(payload);
           if (queuedEntry) {
             if (opts.text == null) {
-              chatTextEl.value = "";
               clearComposerDraft(conversation.id);
+              if (state.activeConversationId === conversation.id) chatTextEl.value = threadWindow.remainingDraft(chatTextEl.value, text);
             }
             autosizeComposer();
             closeMentionSuggestions();
@@ -10672,6 +10690,7 @@
       if (read && conversation.lastMessage && conversation.lastMessage.id) {
         payload.lastReadMessageId = String(conversation.lastMessage.id);
       }
+      state.keepUnreadConversationId = read ? "" : conversation.id;
       var response = await apiPost(action, payload);
       if (consumeUnauthorized(response, "نشست شما منقضی شده است.")) {
         throw new Error((response && response.error) || "نشست شما منقضی شده است.");

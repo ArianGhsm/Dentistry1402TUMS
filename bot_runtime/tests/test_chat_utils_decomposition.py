@@ -9,10 +9,10 @@ NAMES = ['asObject', 'toText', 'escapeHtml', 'formatNavBadgeCount', 'normalizeSp
 
 def test_chat_utility_module_is_loaded_before_chat_shell():
     html = HTML.read_text(encoding="utf-8")
-    utils_pos = html.index("chat-utils.js?v=20260916-p4-realtime1")
-    cache_pos = html.index("chat-cache-drafts.js?v=20260916-p4-realtime1")
-    realtime_pos = html.index("chat-realtime-transport.js?v=20260916-p4-realtime1")
-    chat_pos = html.index("chat.js?v=20260916-p4-realtime1")
+    utils_pos = html.index("chat-utils.js?v=20261227-chat1")
+    cache_pos = html.index("chat-cache-drafts.js?v=20261227-chat1")
+    realtime_pos = html.index("chat-realtime-transport.js?v=20261227-chat1")
+    chat_pos = html.index("chat.js?v=20261227-chat1")
     assert utils_pos < cache_pos < realtime_pos < chat_pos
 
 def test_pure_chat_utilities_live_only_in_dedicated_module():
