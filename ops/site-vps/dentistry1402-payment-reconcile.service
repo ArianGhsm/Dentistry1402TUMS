@@ -1,0 +1,21 @@
+[Unit]
+Description=Dentistry1402 unfinished payment check against the gateway
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=dentweb
+Group=dentweb
+Environment=DENT_STORAGE_ROOT=/srv/dentistry1402/shared/storage
+Environment=DENT_SERVER_ONLY_ROOT=/srv/dentistry1402/shared/server-only
+Environment=DENT_SESSION_SAVE_PATH=/srv/dentistry1402/shared/server-only/sessions
+Environment=DENT_ENV_FILE=/srv/dentistry1402/shared/server-only/.env
+WorkingDirectory=/srv/dentistry1402/current/public_html
+ExecStart=/usr/bin/php -d memory_limit=512M /srv/dentistry1402/current/public_html/api/payments_reconcile_cli.php
+Nice=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/srv/dentistry1402/shared/storage /srv/dentistry1402/shared/server-only/sessions
+TimeoutStartSec=600

@@ -4,6 +4,7 @@
     var SAVED_KEY = "dent1402_buy_saved_slugs";
     var CART_KEY = "dent1402_buy_cart_items";
     var CHECKOUT_KEY = "dent1402_buy_checkout";
+    var ORDERS_KEY = "dent1402_buy_open_orders";
     var MARKET_LOCATION = "دانشکده دندانپزشکی تهران";
     var siteApi = window.Dent1402Site && typeof window.Dent1402Site === "object"
         ? window.Dent1402Site
@@ -17,7 +18,8 @@
         cartQuote: null,
         cartGateways: null,
         cartQuoteError: "",
-        cartQuoteLoading: false
+        cartQuoteLoading: false,
+        loadError: ""
     };
     var cartQuoteTimer = null;
 
@@ -324,6 +326,57 @@
         writeCartItems(cartItems().filter(function (entry) {
             return remove.indexOf(entry.slug) < 0;
         }));
+    }
+
+    /* The cart lines each checkout was made from. A receipt empties only its own lines, and only once:
+       opening an old receipt again must not touch a cart filled since then. */
+    function openOrders() {
+        try {
+            var parsed = JSON.parse(window.localStorage.getItem(ORDERS_KEY) || "[]");
+            return Array.isArray(parsed) ? parsed : [];
+        } catch (_error) {
+            return [];
+        }
+    }
+
+    function rememberOpenOrder(orderToken, slugs) {
+        if (!orderToken) return;
+        try {
+            window.localStorage.setItem(ORDERS_KEY, JSON.stringify([{
+                token: String(orderToken),
+                slugs: slugs
+            }].concat(openOrders()).slice(0, 8)));
+        } catch (_error) {
+            // The cart then simply stays as it is after payment.
+        }
+    }
+
+    function settleOpenOrder(orderToken) {
+        var order = openOrders().find(function (entry) { return entry && entry.token === orderToken; });
+        if (!order) return;
+        removeCartSlugs(order.slugs);
+        writeCheckoutData({});
+        try {
+            // Another checkout may still be open in a second tab.
+            window.localStorage.setItem(ORDERS_KEY, JSON.stringify(openOrders().filter(function (entry) {
+                return entry && entry.token !== orderToken;
+            })));
+        } catch (_error) {
+            // Nothing else to clean up.
+        }
+    }
+
+    function itemMaxQuantity(item) {
+        var max = Math.max(1, Math.min(99, Number(item && item.maxQuantityPerOrder) || 1));
+        if (item && item.remainingCapacity != null) {
+            max = Math.min(max, Math.max(1, Number(item.remainingCapacity) || 1));
+        }
+        return max;
+    }
+
+    function retryHtml(message) {
+        return '<div class="buy-empty" role="alert"><p>' + text(message || "ارتباط با سرور برقرار نشد.") +
+            '</p><button class="buy-secondary-btn" type="button" data-buy-retry="true">تلاش دوباره</button></div>';
     }
 
     function readCheckoutData() {
@@ -713,8 +766,20 @@
                 : "موردی پیدا نشد";
         }
 
+        if (state.loadError) {
+            if (countNode) countNode.textContent = "";
+            root.innerHTML = retryHtml(state.loadError);
+            return;
+        }
         if (!source.length) {
             root.innerHTML = '<div class="buy-empty">فعلا آیتم فعالی برای خرید یا ثبت‌نام وجود ندارد.</div>';
+            return;
+        }
+        var browsing = !state.query.trim() && state.category === "all" && state.filter === "all";
+        if (!visible.length && browsing) {
+            /* Endodontic tools have a page of their own and are left out of this list. */
+            if (countNode) countNode.textContent = "";
+            root.innerHTML = '<div class="buy-empty"><p>فعلا فقط ابزار اندودانتیکس قابل سفارش است.</p><a class="buy-primary-btn" href="/buy/endosim/">دیدن ابزارها</a></div>';
             return;
         }
         if (!visible.length) {
@@ -806,6 +871,10 @@
         if (root && !root.dataset.buyBound) {
             root.dataset.buyBound = "1";
             root.addEventListener("click", function (event) {
+                if (event.target.closest("[data-buy-retry]")) {
+                    loadListItems();
+                    return;
+                }
                 var saveButton = event.target.closest("[data-buy-save]");
                 if (saveButton) {
                     var slug = saveButton.getAttribute("data-buy-save");
@@ -1305,19 +1374,24 @@
     function initListPage() {
         bindListControls();
         initOwnerEntry();
-        apiGet("listPublicItems", {}).then(function (payload) {
-            if (!payload || !payload.success) {
-                state.items = [];
-                renderList([]);
-                return;
-            }
-            state.items = Array.isArray(payload.items) ? payload.items : [];
+        loadListItems();
+    }
+
+    function loadCatalog() {
+        return apiGet("listPublicItems", {}).then(function (payload) {
+            var ok = !!(payload && payload.success && Array.isArray(payload.items));
+            state.loadError = ok ? "" : ((payload && payload.error) || "دریافت فهرست انجام نشد.");
+            state.items = ok ? payload.items : [];
+            return ok;
+        });
+    }
+
+    function loadListItems() {
+        var root = $("buy-list-root");
+        if (root) root.innerHTML = '<div class="buy-empty">در حال بارگذاری آیتم‌ها...</div>';
+        loadCatalog().then(function (ok) {
             renderList(state.items);
-            renderCartDock(state.items);
-        }).catch(function () {
-            state.items = [];
-            renderList([]);
-            renderCartDock([]);
+            if (ok) renderCartDock(state.items);
         });
     }
 
@@ -1449,13 +1523,10 @@
     }
 
     function checkoutFeedbackHtml() {
-        if (state.cartQuoteLoading) {
-            return '<div class="buy-feedback">در حال محاسبه مبلغ سبد...</div>';
-        }
-        if (state.cartQuoteError) {
-            return '<div class="buy-feedback is-error">' + text(state.cartQuoteError) + "</div>";
-        }
-        return '<div id="buy-cart-feedback" class="buy-feedback" aria-live="polite"></div>';
+        var message = state.cartQuoteLoading ? "در حال محاسبه مبلغ سبد..." : (state.cartQuoteError || "");
+        var kind = !state.cartQuoteLoading && state.cartQuoteError ? " is-error" : "";
+        return '<div id="buy-cart-feedback" class="buy-feedback' + kind + '" aria-live="polite">' + text(message) + "</div>" +
+            (kind ? '<button class="buy-secondary-btn" type="button" data-buy-cart-requote="true">محاسبه دوباره</button>' : "");
     }
 
     function refreshCartQuote(silent) {
@@ -1508,8 +1579,15 @@
                 ? cart.length.toLocaleString("fa-IR") + " آیتم، " + snapshot.quantity.toLocaleString("fa-IR") + " عدد"
                 : "سبد خالی است";
         }
+        if (cart.length && state.loadError) {
+            /* Without the catalog nothing is known about the lines: keep them and let the visitor retry. */
+            if (count) count.textContent = cart.length.toLocaleString("fa-IR") + " آیتم در سبد";
+            root.innerHTML = retryHtml(state.loadError + " آیتم‌های سبد شما حفظ شده‌اند.");
+            if ($("buy-cart-checkout")) $("buy-cart-checkout").innerHTML = "";
+            return;
+        }
         if (!cart.length) {
-            root.innerHTML = '<div class="buy-empty">سبد خرید خالی است. از کاتالوگ، آیتم موردنظر را اضافه کنید.</div>';
+            root.innerHTML = '<div class="buy-empty"><p>سبد خرید خالی است.</p><a class="buy-primary-btn" href="/buy/">دیدن کاتالوگ</a></div>';
             var checkoutRoot = $("buy-cart-checkout");
             if (checkoutRoot) {
                 checkoutRoot.innerHTML = "";
@@ -1533,6 +1611,8 @@
             }
             var image = imageList(item)[0] || "";
             var lineAmount = (Number(item.price) || 0) * (Number(entry.quantity) || 1);
+            var maxQuantity = itemMaxQuantity(item);
+            var atMax = Number(entry.quantity || 1) >= maxQuantity;
             return [
                 '<article class="buy-cart-card">',
                 '  <a class="buy-cart-card__media" href="' + href + '">',
@@ -1544,10 +1624,11 @@
                 '    <p>' + text(item.shortDescription || "—") + "</p>",
                 '    <strong>' + text(money(lineAmount)) + "</strong>",
                 '    <div class="buy-cart-quantity" aria-label="تعداد">',
-                '      <button type="button" data-buy-cart-qty="' + text(entry.slug) + '" data-buy-cart-next-qty="' + text(String(Number(entry.quantity || 1) - 1)) + '">−</button>',
+                '      <button type="button" data-buy-cart-qty="' + text(entry.slug) + '" data-buy-cart-next-qty="' + text(String(Number(entry.quantity || 1) - 1)) + '" aria-label="' + (Number(entry.quantity || 1) > 1 ? "یکی کمتر" : "حذف از سبد") + '">−</button>',
                 '      <span>' + text(Number(entry.quantity || 1).toLocaleString("fa-IR")) + "</span>",
-                '      <button type="button" data-buy-cart-qty="' + text(entry.slug) + '" data-buy-cart-next-qty="' + text(String(Math.min(99, Number(entry.quantity || 1) + 1))) + '">＋</button>',
+                '      <button type="button" data-buy-cart-qty="' + text(entry.slug) + '" data-buy-cart-next-qty="' + text(String(Math.min(maxQuantity, Number(entry.quantity || 1) + 1))) + '" aria-label="یکی بیشتر"' + (atMax ? " disabled" : "") + '>＋</button>',
                 "    </div>",
+                atMax && maxQuantity > 1 ? '    <small class="buy-cart-card__limit">حداکثر ' + text(maxQuantity.toLocaleString("fa-IR")) + " عدد در هر سفارش</small>" : "",
                 '    <div class="buy-cart-card__actions">',
                 '      <a class="buy-secondary-btn" href="' + href + '">مشاهده آیتم</a>',
                 '      <button class="buy-secondary-btn" type="button" data-buy-cart-remove="' + text(entry.slug) + '">حذف از سبد</button>',
@@ -1632,6 +1713,10 @@
     function renderCartGateways(bundle) {
         var normalized = normalizeGatewayBundle(bundle || {});
         var enabledCount = normalized.gateways.filter(function (entry) { return entry.isEnabled; }).length;
+        if (!bundle) {
+            /* Gateways arrive with the quote; until then there is nothing to choose from. */
+            return '<div class="buy-empty">' + (state.cartQuoteError ? "برای دیدن درگاه‌ها، اول مبلغ سبد باید محاسبه شود." : "در حال آماده‌کردن درگاه پرداخت...") + "</div>";
+        }
         if (!normalized.gateways.length) {
             return '<div class="buy-empty">درگاه پرداختی برای این سبد تعریف نشده است.</div>';
         }
@@ -1743,17 +1828,27 @@
                 '<form id="buy-cart-gateway-form" class="buy-cart-step buy-form" novalidate>',
                 '  <div class="buy-cart-step__head"><span class="buy-kicker">مرحله چهارم</span><h3>انتخاب درگاه پرداخت</h3><p class="buy-muted">درگاه فقط در این مرحله انتخاب می‌شود و مبلغ قابل پرداخت همان جمع نهایی سبد است.</p></div>',
                 cartSummaryHtml(snapshot),
-                renderCartGateways(state.cartGateways || {}),
+                renderCartGateways(state.cartGateways),
                 checkoutFeedbackHtml(),
                 '  <div class="buy-cart-step-actions">',
                 '    <button class="buy-secondary-btn" type="button" data-buy-cart-step="details">بازگشت به مشخصات</button>',
-                '    <button id="buy-cart-pay-submit" class="buy-primary-btn" type="submit">پرداخت مبلغ کل سبد</button>',
+                '    <button id="buy-cart-pay-submit" class="buy-primary-btn" type="submit"' + (state.cartQuote && state.cartGateways ? "" : " disabled") + '>پرداخت مبلغ کل سبد</button>',
                 "  </div>",
                 "</form>"
             ].join("");
         }
 
+        var focused = document.activeElement && root.contains(document.activeElement) ? document.activeElement : null;
+        var focusedId = focused ? focused.id : "";
+        var caret = focused && typeof focused.selectionStart === "number" ? focused.selectionStart : null;
         root.innerHTML = cartStepsHtml(active) + stepBody;
+        if (focusedId && $(focusedId)) {
+            /* A price that arrives while someone is typing must not take the keyboard away. */
+            $(focusedId).focus({ preventScroll: true });
+            if (caret !== null) {
+                try { $(focusedId).setSelectionRange(caret, caret); } catch (_error) { /* number fields have no caret */ }
+            }
+        }
         if (active !== "cart" && !opts.skipQuote && (active === "discount" || !state.cartQuote)) {
             refreshCartQuote(true);
         }
@@ -1769,8 +1864,8 @@
         }
         updateCheckoutData({ gateway: String(selected.value || "").trim() });
         if (!data.payerName || !normalizePhone(data.payerPhone)) {
-            setFeedback(feedback, "ابتدا مشخصات پرداخت‌کننده را کامل کنید.", "is-error");
             setCartStep("details");
+            setFeedback($("buy-cart-feedback"), "ابتدا مشخصات پرداخت‌کننده را کامل کنید.", "is-error");
             return;
         }
         var submit = $("buy-cart-pay-submit");
@@ -1779,8 +1874,9 @@
             submit.textContent = "در حال انتقال به درگاه...";
         }
         setFeedback(feedback, "در حال ایجاد سفارش سبد خرید...", "");
+        var orderedLines = cartItemsPayload();
         apiPost("createCartOrder", {
-            items: JSON.stringify(cartItemsPayload()),
+            items: JSON.stringify(orderedLines),
             discountCode: data.discountCode || "",
             payerName: data.payerName,
             payerPhone: normalizePhone(data.payerPhone),
@@ -1797,6 +1893,7 @@
                 setFeedback(feedback, (response && response.error) || "ایجاد سفارش سبد خرید انجام نشد.", "is-error");
                 return;
             }
+            rememberOpenOrder(response.orderToken, orderedLines.map(function (line) { return line.slug; }));
             window.location.href = response.redirectUrl;
         }).catch(function () {
             if (submit) {
@@ -1812,6 +1909,10 @@
         if (root && !root.dataset.buyBound) {
             root.dataset.buyBound = "1";
             root.addEventListener("click", function (event) {
+                if (event.target.closest("[data-buy-retry]")) {
+                    loadCartItems();
+                    return;
+                }
                 var remove = event.target.closest("[data-buy-cart-remove]");
                 if (remove) {
                     removeFromCart(remove.getAttribute("data-buy-cart-remove"));
@@ -1838,6 +1939,11 @@
                 if (discountApply) {
                     window.clearTimeout(cartQuoteTimer);
                     updateCheckoutData({ discountCode: $("buy-cart-discount-code") ? $("buy-cart-discount-code").value.trim() : "" });
+                    refreshCartQuote(false);
+                    return;
+                }
+
+                if (event.target.closest("[data-buy-cart-requote]")) {
                     refreshCartQuote(false);
                     return;
                 }
@@ -1941,12 +2047,31 @@
         window.addEventListener("popstate", function () {
             renderCartCheckout(state.items);
         });
-        apiGet("listPublicItems", {}).then(function (payload) {
-            state.items = payload && payload.success && Array.isArray(payload.items) ? payload.items : [];
+        window.addEventListener("pageshow", function (event) {
+            /* Back from the gateway page: the browser may show this page exactly as it was left, button locked. */
+            if (event.persisted) renderCart(state.items);
+        });
+        loadCartItems();
+    }
+
+    function loadCartItems() {
+        var root = $("buy-cart-root");
+        if (root) root.innerHTML = '<div class="buy-empty">در حال خواندن سبد خرید...</div>';
+        loadCatalog().then(function (ok) {
+            var lowered = false;
+            if (ok) {
+                state.items.forEach(function (item) {
+                    var entry = cartItems().find(function (line) { return line.slug === item.slug; });
+                    if (entry && entry.quantity > itemMaxQuantity(item)) {
+                        updateCartQuantity(entry.slug, itemMaxQuantity(item));
+                        lowered = true;
+                    }
+                });
+            }
             renderCart(state.items);
-        }).catch(function () {
-            state.items = [];
-            renderCart([]);
+            if (lowered && root) {
+                root.insertAdjacentHTML("afterbegin", '<div class="buy-alert" role="status">تعداد بعضی آیتم‌ها به حداکثر مجاز هر سفارش کم شد.</div>');
+            }
         });
     }
 
@@ -2008,7 +2133,15 @@
 
         apiGet("publicItem", { slug: slug }).then(function (payload) {
             if (!payload || !payload.success || !payload.item) {
-                showItemLoadError("آیتم سفارش پیدا نشد", (payload && payload.error) || "لینک آیتم معتبر نیست.");
+                var missing = !!payload && (payload.httpStatus === 404 || payload.httpStatus === 422);
+                showItemLoadError(
+                    missing ? "آیتم سفارش پیدا نشد" : "دریافت آیتم انجام نشد",
+                    (payload && payload.error) || "لینک آیتم معتبر نیست."
+                );
+                if (!missing && shortNode) {
+                    shortNode.insertAdjacentHTML("afterend", '<button class="buy-secondary-btn" type="button" data-buy-reload="true">تلاش دوباره</button>');
+                    document.querySelector("[data-buy-reload]").addEventListener("click", function () { window.location.reload(); });
+                }
                 bindDetailActions(slug, null, feedback);
                 return;
             }
@@ -2018,7 +2151,7 @@
             refreshCartDockCatalog([item]);
             var itemState = item.state || {};
             var payable = !!itemState.isPayable;
-            var maxQuantity = Math.max(1, Math.min(Number(item.maxQuantityPerOrder || 1) || 1, Number(item.remainingCapacity || item.maxQuantityPerOrder || 1) || 1));
+            var maxQuantity = itemMaxQuantity(item);
 
             function readQuantity() {
                 var value = normalizeDigits(quantityInput ? quantityInput.value : "1").replace(/\D+/g, "");
@@ -2168,15 +2301,26 @@
             if (addCartButton && !addCartButton.dataset.buyBound) {
                 addCartButton.dataset.buyBound = "1";
                 addCartButton.addEventListener("click", function () {
-                    addToCart(item.slug, readQuantity());
+                    var inCart = addToCart(item.slug, readQuantity()).find(function (entry) { return entry.slug === item.slug; });
+                    var full = !!inCart && inCart.quantity > maxQuantity;
+                    if (full) updateCartQuantity(item.slug, maxQuantity);
                     refreshCartDockCatalog([item]);
-                    setFeedback(feedback, "آیتم به سبد خرید اضافه شد. ادامه پرداخت از سبد انجام می‌شود.", "is-success");
+                    setFeedback(feedback, full
+                        ? "حداکثر " + maxQuantity.toLocaleString("fa-IR") + " عدد از این آیتم در هر سفارش ثبت می‌شود؛ سبد شما همین تعداد را دارد."
+                        : "آیتم به سبد خرید اضافه شد. ادامه پرداخت از سبد انجام می‌شود.", full ? "" : "is-success");
                 });
             }
 
             if (!form) {
                 return;
             }
+
+            window.addEventListener("pageshow", function (event) {
+                if (!event.persisted || !submit) return;
+                submit.disabled = !payable || !(gatewaySelection && gatewaySelection.hasEnabled);
+                setFeedback(feedback, "");
+                setFloatingBar(item, payable, submit, form);
+            });
 
             form.onsubmit = function (event) {
                 event.preventDefault();
@@ -2257,6 +2401,7 @@
                         setFeedback(feedback, (response && response.error) || "ایجاد درخواست پرداخت انجام نشد.", "is-error");
                         return;
                     }
+                    rememberOpenOrder(response.orderToken, [item.slug]);
                     window.location.href = response.redirectUrl;
                 }).catch(function () {
                     if (submit) submit.disabled = false;
@@ -2309,136 +2454,163 @@
             return;
         }
 
-        apiGet("publicOrderResult", { orderToken: orderToken }).then(function (payload) {
-            if (payload && (payload.loggedOut || payload.httpStatus === 401)) {
-                /* Only orders that really need an account ask for login, and
-                   only after the canonical auth endpoint confirms the session
-                   is gone; a transient/malformed 401 keeps a recoverable error. */
-                var auth = window.Dent1402Auth;
-                var verify = auth && typeof auth.verifySession === "function"
-                    ? auth.verifySession({ attempts: 2, delayMs: 600 })
-                    : Promise.resolve(null);
-                verify.then(function (result) {
-                    if (result === false) {
-                        if (auth && typeof auth.handleUnauthorizedPayload === "function") {
-                            auth.handleUnauthorizedPayload(payload);
-                        }
-                        showBuyLoginRequired();
-                        return;
-                    }
-                    if (titleNode) titleNode.textContent = "نتیجه پرداخت فعلاً در دسترس نیست";
-                    if (messageNode) messageNode.textContent = "دریافت وضعیت پرداخت موقتاً ناموفق بود. چند لحظه بعد صفحه را دوباره باز کنید.";
-                });
-                return;
-            }
-            if (!payload || !payload.success || !payload.order) {
-                if (titleNode) titleNode.textContent = "نتیجه پرداخت در دسترس نیست";
-                if (messageNode) messageNode.textContent = (payload && payload.error) || "امکان دریافت وضعیت پرداخت وجود ندارد.";
-                return;
-            }
+        var rechecks = 0;
+        var recheckTimer = null;
+        if (actionsNode) {
+            actionsNode.addEventListener("click", function (event) {
+                if (event.target.closest("[data-buy-recheck]")) loadResult();
+            });
+        }
 
-            var order = payload.order;
-            var item = order.item || null;
-            var resultCartItems = Array.isArray(order.cartItems) ? order.cartItems : [];
-            if (order.status === "success" && resultCartItems.length) {
-                removeCartSlugs(resultCartItems.map(function (entry) { return entry.slug; }));
-                writeCheckoutData({});
-            }
-            if (statusNode) {
-                statusNode.textContent = order.statusLabel || "در انتظار";
-                statusNode.className = "buy-status " + statusClass(order.status);
-            }
-            if (document.body) {
-                document.body.setAttribute("data-result-status", String(order.status || "pending"));
-            }
-            if (titleNode) {
-                titleNode.textContent = order.status === "success"
-                    ? "پرداخت شما ثبت و تایید شد"
-                    : (order.status === "pending" ? "پرداخت در حال بررسی است" : "پرداخت کامل نشد");
-            }
-            if (messageNode) {
-                messageNode.textContent = order.message || "وضعیت پرداخت به‌روزرسانی شد.";
-            }
-            if (summaryNode) {
-                var resultSubtotal = Number(order.subtotal || 0) || ((Number(order.unitPrice || 0) || 0) * (Number(order.quantity || 1) || 1));
-                var rows = [
-                    { label: "مبلغ نهایی", value: moneyToman(order.amount || 0) }
-                ];
-                if (Number(order.unitPrice || 0) > 0 && !resultCartItems.length) {
-                    rows.push({ label: "قیمت واحد", value: moneyToman(order.unitPrice || 0) });
-                }
-                rows.push(
-                    { label: "تعداد", value: Number(order.quantity || 1).toLocaleString("fa-IR") },
-                    { label: "جمع قبل از تخفیف", value: moneyToman(resultSubtotal || order.amount || 0) }
-                );
-                if (Number(order.discountAmount || 0) > 0) {
-                    rows.push({ label: "تخفیف", value: moneyToman(order.discountAmount || 0) });
-                }
-                rows.push(
-                    { label: "پرداخت‌کننده", value: order.payerName || "—" },
-                    { label: "موبایل", value: order.payerPhone || "—" },
-                    { label: "زمان ثبت", value: formatDateTime(order.createdAt, "—") }
-                );
-                if (item && item.title) {
-                    rows.unshift({ label: "آیتم", value: item.title });
-                }
-                if (resultCartItems.length) {
-                    rows.unshift({
-                        label: "سبد",
-                        value: resultCartItems.length.toLocaleString("fa-IR") + " آیتم / " + Number(order.quantity || 1).toLocaleString("fa-IR") + " عدد"
-                    });
-                    rows.push({
-                        label: "آیتم‌ها",
-                        value: resultCartItems.map(function (entry) {
-                            return (entry.title || entry.slug || "آیتم") + " × " + Number(entry.quantity || 1).toLocaleString("fa-IR");
-                        }).join("، ")
-                    });
-                }
-                if (order.refId) {
-                    rows.push({ label: "کد رهگیری", value: order.refId });
-                }
-                if (order.verifiedAt) {
-                    rows.push({ label: "زمان تایید", value: formatDateTime(order.verifiedAt, "—") });
-                }
-
-                var ltrLabels = { "موبایل": true, "کد رهگیری": true };
-                summaryNode.innerHTML = rows.map(function (row) {
-                    /* Phone numbers and tracking codes keep their LTR order. */
-                    var ltr = ltrLabels[row.label] || /^[\x00-\x7F\u2010-\u2015]+$/.test(String(row.value || ""));
-                    return [
-                        '<div class="buy-result-row">',
-                        '  <span>' + text(row.label) + "</span>",
-                        '  <strong' + (ltr ? ' dir="ltr" class="is-ltr" data-latin-digits="true"' : "") + ">" + text(row.value) + "</strong>",
-                        "</div>"
-                    ].join("");
-                }).join("");
-            }
+        function showRetry() {
             if (actionsNode) {
-                var ref = String(order.refId || order.authority || "");
-                var backHref, backLabel;
-                if (resultCartItems.length) {
-                    var hasExamItem = resultCartItems.some(function (ci) { return itemCategory(ci) === "educational_package"; });
-                    backHref = hasExamItem ? "/exams/" : "/buy/";
-                    backLabel = hasExamItem ? "بازگشت به بخش آزمون‌ها" : "بازگشت به خرید";
-                } else if (item) {
-                    var isExamItem = itemCategory(item) === "educational_package";
-                    backHref = isExamItem ? "/exams/" : (item.slug ? "/buy/item/?slug=" + encodeURIComponent(String(item.slug)) : "/buy/");
-                    backLabel = isExamItem ? "بازگشت به بخش آزمون‌ها" : "بازگشت به صفحه آیتم";
-                } else {
-                    backHref = "/buy/";
-                    backLabel = "بازگشت به خرید";
-                }
-                actionsNode.innerHTML = [
-                    '<a class="buy-primary-btn" href="' + backHref + '">' + backLabel + "</a>",
-                    '<a class="shell-action-btn" href="/buy/">مشاهده سایر آیتم‌ها</a>',
-                    ref ? '<button class="shell-action-btn" type="button" data-copy-result="' + text(ref) + '">کپی کد رهگیری</button>' : ""
-                ].join("");
+                actionsNode.innerHTML = '<button class="buy-primary-btn" type="button" data-buy-recheck="true">تلاش دوباره</button>';
             }
-            bindResultActions(order);
-        }).catch(function () {
-            if (titleNode) titleNode.textContent = "نتیجه پرداخت دریافت نشد";
-            if (messageNode) messageNode.textContent = "ارتباط با سرور برقرار نشد.";
-        });
+        }
+
+        function loadResult() {
+            window.clearTimeout(recheckTimer);
+            apiGet("publicOrderResult", { orderToken: orderToken }).then(function (payload) {
+                if (payload && (payload.loggedOut || payload.httpStatus === 401)) {
+                    /* Only orders that really need an account ask for login, and
+                       only after the canonical auth endpoint confirms the session
+                       is gone; a transient/malformed 401 keeps a recoverable error. */
+                    var auth = window.Dent1402Auth;
+                    var verify = auth && typeof auth.verifySession === "function"
+                        ? auth.verifySession({ attempts: 2, delayMs: 600 })
+                        : Promise.resolve(null);
+                    verify.then(function (result) {
+                        if (result === false) {
+                            if (auth && typeof auth.handleUnauthorizedPayload === "function") {
+                                auth.handleUnauthorizedPayload(payload);
+                            }
+                            showBuyLoginRequired();
+                            return;
+                        }
+                        if (titleNode) titleNode.textContent = "نتیجه پرداخت فعلاً در دسترس نیست";
+                        if (messageNode) messageNode.textContent = "دریافت وضعیت پرداخت موقتاً ناموفق بود. چند لحظه بعد دوباره تلاش کنید.";
+                        showRetry();
+                    });
+                    return;
+                }
+                if (!payload || !payload.success || !payload.order) {
+                    if (titleNode) titleNode.textContent = "نتیجه پرداخت در دسترس نیست";
+                    if (messageNode) messageNode.textContent = (payload && payload.error) || "امکان دریافت وضعیت پرداخت وجود ندارد.";
+                    showRetry();
+                    return;
+                }
+
+                var order = payload.order;
+                var item = order.item || null;
+                var resultCartItems = Array.isArray(order.cartItems) ? order.cartItems : [];
+                var waiting = order.status === "pending" && !!order.awaitingGateway;
+                if (order.status === "success") {
+                    settleOpenOrder(orderToken);
+                }
+                if (statusNode) {
+                    statusNode.textContent = order.statusLabel || "در انتظار";
+                    statusNode.className = "buy-status " + statusClass(order.status);
+                }
+                if (document.body) {
+                    document.body.setAttribute("data-result-status", String(order.status || "pending"));
+                }
+                if (titleNode) {
+                    titleNode.textContent = order.status === "success"
+                        ? "پرداخت شما ثبت و تایید شد"
+                        : (waiting ? "پرداخت در حال بررسی است" : (order.status === "canceled" ? "پرداخت لغو شد" : "پرداخت کامل نشد"));
+                }
+                if (messageNode) {
+                    messageNode.textContent = order.message || "وضعیت پرداخت به‌روزرسانی شد.";
+                }
+                if (summaryNode) {
+                    var resultSubtotal = Number(order.subtotal || 0) || ((Number(order.unitPrice || 0) || 0) * (Number(order.quantity || 1) || 1));
+                    var rows = [
+                        { label: "مبلغ نهایی", value: moneyToman(order.amount || 0) }
+                    ];
+                    if (Number(order.unitPrice || 0) > 0 && !resultCartItems.length) {
+                        rows.push({ label: "قیمت واحد", value: moneyToman(order.unitPrice || 0) });
+                    }
+                    rows.push(
+                        { label: "تعداد", value: Number(order.quantity || 1).toLocaleString("fa-IR") },
+                        { label: "جمع قبل از تخفیف", value: moneyToman(resultSubtotal || order.amount || 0) }
+                    );
+                    if (Number(order.discountAmount || 0) > 0) {
+                        rows.push({ label: "تخفیف", value: moneyToman(order.discountAmount || 0) });
+                    }
+                    rows.push(
+                        { label: "پرداخت‌کننده", value: order.payerName || "—" },
+                        { label: "موبایل", value: order.payerPhone || "—" },
+                        { label: "زمان ثبت", value: formatDateTime(order.createdAt, "—") }
+                    );
+                    if (item && item.title) {
+                        rows.unshift({ label: "آیتم", value: item.title });
+                    }
+                    if (resultCartItems.length) {
+                        rows.unshift({
+                            label: "سبد",
+                            value: resultCartItems.length.toLocaleString("fa-IR") + " آیتم / " + Number(order.quantity || 1).toLocaleString("fa-IR") + " عدد"
+                        });
+                        rows.push({
+                            label: "آیتم‌ها",
+                            value: resultCartItems.map(function (entry) {
+                                return (entry.title || entry.slug || "آیتم") + " × " + Number(entry.quantity || 1).toLocaleString("fa-IR");
+                            }).join("، ")
+                        });
+                    }
+                    if (order.refId) {
+                        rows.push({ label: "کد رهگیری", value: order.refId });
+                    }
+                    if (order.verifiedAt) {
+                        rows.push({ label: "زمان تایید", value: formatDateTime(order.verifiedAt, "—") });
+                    }
+
+                    var ltrLabels = { "موبایل": true, "کد رهگیری": true };
+                    summaryNode.innerHTML = rows.map(function (row) {
+                        /* Phone numbers and tracking codes keep their LTR order. */
+                        var ltr = ltrLabels[row.label] || /^[\x00-\x7F\u2010-\u2015]+$/.test(String(row.value || ""));
+                        return [
+                            '<div class="buy-result-row">',
+                            '  <span>' + text(row.label) + "</span>",
+                            '  <strong' + (ltr ? ' dir="ltr" class="is-ltr" data-latin-digits="true"' : "") + ">" + text(row.value) + "</strong>",
+                            "</div>"
+                        ].join("");
+                    }).join("");
+                }
+                if (actionsNode) {
+                    var ref = String(order.refId || order.authority || "");
+                    var backHref, backLabel;
+                    if (resultCartItems.length) {
+                        var hasExamItem = resultCartItems.some(function (ci) { return itemCategory(ci) === "educational_package"; });
+                        backHref = hasExamItem ? "/exams/" : "/buy/";
+                        backLabel = hasExamItem ? "بازگشت به بخش آزمون‌ها" : "بازگشت به خرید";
+                    } else if (item) {
+                        var isExamItem = itemCategory(item) === "educational_package";
+                        backHref = isExamItem ? "/exams/" : (item.slug ? "/buy/item/?slug=" + encodeURIComponent(String(item.slug)) : "/buy/");
+                        backLabel = isExamItem ? "بازگشت به بخش آزمون‌ها" : "بازگشت به صفحه آیتم";
+                    } else {
+                        backHref = "/buy/";
+                        backLabel = "بازگشت به خرید";
+                    }
+                    actionsNode.innerHTML = [
+                        order.status === "pending" ? '<button class="buy-primary-btn" type="button" data-buy-recheck="true">بررسی دوباره</button>' : "",
+                        '<a class="' + (order.status === "pending" ? "shell-action-btn" : "buy-primary-btn") + '" href="' + backHref + '">' + backLabel + "</a>",
+                        '<a class="shell-action-btn" href="/buy/">مشاهده سایر آیتم‌ها</a>',
+                        ref ? '<button class="shell-action-btn" type="button" data-copy-result="' + text(ref) + '">کپی کد رهگیری</button>' : ""
+                    ].join("");
+                }
+                bindResultActions(order);
+                if (waiting && rechecks < 12) {
+                    rechecks += 1;
+                    recheckTimer = window.setTimeout(loadResult, 8000);
+                }
+            }).catch(function () {
+                if (titleNode) titleNode.textContent = "نتیجه پرداخت دریافت نشد";
+                if (messageNode) messageNode.textContent = "ارتباط با سرور برقرار نشد.";
+                showRetry();
+            });
+        }
+
+        loadResult();
     }
 
     var page = document.body && document.body.dataset ? String(document.body.dataset.buyPage || "") : "";

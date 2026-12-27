@@ -459,7 +459,9 @@ if ($action === 'ownerUpdateFile') {
         $file['tags'] = content_clean_tag_list($_POST['tags'] ?? ($file['tags'] ?? []));
         $file['folder'] = dent_clean_text((string) ($_POST['folder'] ?? ($file['folder'] ?? '')), 80);
         $file['status'] = content_clean_status((string) ($_POST['status'] ?? ($file['status'] ?? 'active')));
-        $file['expiresAt'] = content_parse_expires_at($_POST['expiresAt'] ?? ($file['expiresAt'] ?? ''));
+        if (array_key_exists('expiresAt', $_POST)) {
+            $file['expiresAt'] = content_edited_expires_at($_POST['expiresAt'], (string) ($file['expiresAt'] ?? ''));
+        }
         $file['downloadLimit'] = content_normalize_download_limit($_POST['downloadLimit'] ?? ($file['downloadLimit'] ?? 0));
         if (array_key_exists('password', $_POST)) {
             $password = trim((string) $_POST['password']);
@@ -992,10 +994,10 @@ if ($action === 'publicFile') {
     $state = content_public_state($file);
     if ($state !== 'active' || !content_file_can_download($file)) {
         $unavailableState = $state !== 'active' ? $state : 'limited';
-        dent_json_response(['success' => true, 'file' => content_file_public_payload($file), 'unavailable' => content_api_unavailable_payload('file', $unavailableState)]);
+        dent_json_response(['success' => true, 'file' => content_locked_public_payload($file), 'unavailable' => content_api_unavailable_payload('file', $unavailableState)]);
     }
     if ((string) ($file['passwordHash'] ?? '') !== '' && !content_verify_record_password($file, $password)) {
-        dent_json_response(['success' => true, 'file' => content_file_public_payload($file), 'unavailable' => content_api_unavailable_payload('file', 'password')]);
+        dent_json_response(['success' => true, 'file' => content_locked_public_payload($file), 'unavailable' => content_api_unavailable_payload('file', 'password')]);
     }
     dent_json_response([
         'success' => true,
@@ -1079,7 +1081,9 @@ if ($action === 'ownerSavePaste') {
         $paste['body'] = $body;
         $paste['language'] = content_clean_language((string) ($_POST['language'] ?? ($paste['language'] ?? 'plain')));
         $paste['status'] = content_clean_status((string) ($_POST['status'] ?? ($paste['status'] ?? 'active')));
-        $paste['expiresAt'] = content_parse_expires_at($_POST['expiresAt'] ?? ($paste['expiresAt'] ?? ''));
+        if (array_key_exists('expiresAt', $_POST)) {
+            $paste['expiresAt'] = content_edited_expires_at($_POST['expiresAt'], (string) ($paste['expiresAt'] ?? ''));
+        }
         if (array_key_exists('password', $_POST)) {
             $password = trim((string) $_POST['password']);
             if ($password !== '') {
@@ -1183,10 +1187,10 @@ if ($action === 'publicPaste') {
     }
     $state = content_public_state($paste);
     if ($state !== 'active') {
-        dent_json_response(['success' => true, 'paste' => content_paste_public_payload($paste, false), 'unavailable' => content_api_unavailable_payload('paste', $state)]);
+        dent_json_response(['success' => true, 'paste' => content_locked_public_payload($paste), 'unavailable' => content_api_unavailable_payload('paste', $state)]);
     }
     if ((string) ($paste['passwordHash'] ?? '') !== '' && !content_verify_record_password($paste, $password)) {
-        dent_json_response(['success' => true, 'paste' => content_paste_public_payload($paste, false), 'unavailable' => content_api_unavailable_payload('paste', 'password')]);
+        dent_json_response(['success' => true, 'paste' => content_locked_public_payload($paste), 'unavailable' => content_api_unavailable_payload('paste', 'password')]);
     }
     dent_json_response(['success' => true, 'paste' => content_paste_public_payload($paste, true)]);
 }

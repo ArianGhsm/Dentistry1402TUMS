@@ -119,8 +119,13 @@ function dent_voice_payment_provider_response(array $gatewayResult): array
 
 function dent_voice_payment_result_code(array $gatewayResult): int
 {
-    $provider = dent_voice_payment_provider_response($gatewayResult);
-    return abs((int) ($provider['result'] ?? 0));
+    $raw = is_array($gatewayResult['raw'] ?? null) ? $gatewayResult['raw'] : [];
+    // When the state came from an inquiry, the caller still gets the code of the verify call itself.
+    $provider = is_array($raw['verifyResponse'] ?? null)
+        ? (is_array($raw['verifyResponse']['json'] ?? null) ? $raw['verifyResponse']['json'] : [])
+        : dent_voice_payment_provider_response($gatewayResult);
+    $code = abs((int) ($provider['result'] ?? 0));
+    return $code === 0 && !empty($gatewayResult['verified']) ? 100 : $code;
 }
 
 function dent_voice_payment_verified_identity(array $gatewayResult): array
@@ -204,6 +209,7 @@ function dent_voice_payment_verify(array $payload): array
             dent_error('مشخصات تراکنش با سفارش یکسان نیست.', 409, ['code' => 'VOICE_PAYMENT_IDENTITY_MISMATCH']);
         }
     }
+    $status = dent_clean_text((string) ($result['status'] ?? 'failed'), 24);
     return [
         'success' => true,
         'contractVersion' => DENT_VOICE_PAYMENT_CONTRACT,
@@ -212,7 +218,9 @@ function dent_voice_payment_verify(array $payload): array
         'amountRials' => $request['amountRials'],
         'trackId' => $trackId,
         'verified' => $verified,
-        'status' => dent_clean_text((string) ($result['status'] ?? 'failed'), 24),
+        // v1 callers know success/failed/canceled; "ask again later" travels in its own field.
+        'status' => $status === PAYMENTS_ORDER_STATUS_PENDING ? PAYMENTS_ORDER_STATUS_FAILED : $status,
+        'inconclusive' => !empty($result['inconclusive']),
         'refId' => dent_clean_text((string) ($result['refId'] ?? ''), 120),
         'resultCode' => dent_voice_payment_result_code($result),
     ];

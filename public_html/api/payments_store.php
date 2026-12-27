@@ -201,10 +201,16 @@ function payments_with_store_lock(callable $callback)
             throw new RuntimeException('Unable to acquire exclusive lock.');
         }
 
-        $store = payments_load_store_unlocked();
+        $clean = false;
+        $store = payments_load_store_unlocked($clean);
+        $loaded = $store;
         $result = $callback($store);
-        $store = payments_normalize_store($store);
-        payments_save_store_unlocked($store);
+        if (!$clean || $store !== $loaded) {
+            // Records the callback did not touch are already normalized.
+            $store = payments_normalize_store($store, $loaded);
+            dent_write_json_file(payments_store_path(), $store);
+        }
+        unset($loaded);
 
         $cache =& dent_payments_store_cache_slot();
         $cache = $store;
@@ -216,7 +222,8 @@ function payments_with_store_lock(callable $callback)
     }
 }
 
-function payments_load_store_unlocked(): array
+/** @param bool $clean set to true when the file already held exactly the normalized store */
+function payments_load_store_unlocked(?bool &$clean = null): array
 {
     $raw = dent_read_json_file(payments_store_path(), payments_default_store());
     if (
@@ -233,7 +240,9 @@ function payments_load_store_unlocked(): array
         );
     }
 
-    return payments_normalize_store($raw);
+    $store = payments_normalize_store($raw);
+    $clean = $store === $raw;
+    return $store;
 }
 
 function payments_save_store_unlocked(array $store): void
@@ -241,8 +250,14 @@ function payments_save_store_unlocked(array $store): void
     dent_write_json_file(payments_store_path(), payments_normalize_store($store));
 }
 
-function payments_normalize_store(array $store): array
+/** @param ?array $trusted an already normalized store; order records identical to it are taken over as they are */
+function payments_normalize_store(array $store, ?array $trusted = null): array
 {
+    $trustedOrders = [];
+    foreach (is_array($trusted['orders'] ?? null) ? $trusted['orders'] : [] as $order) {
+        $trustedOrders[(int) $order['id']] = $order;
+    }
+
     $itemsRaw = $store['items'] ?? [];
     if (!is_array($itemsRaw)) {
         $itemsRaw = [];
@@ -310,7 +325,9 @@ function payments_normalize_store(array $store): array
             continue;
         }
 
-        $order = payments_normalize_order_record($seed);
+        $order = ($trustedOrders[(int) ($seed['id'] ?? 0)] ?? null) === $seed
+            ? $seed
+            : payments_normalize_order_record($seed);
         if ($order === null) {
             continue;
         }
@@ -1601,10 +1618,15 @@ function payments_item_remaining_capacity(array $item): ?int
     return max(0, $capacity - $soldCount);
 }
 
+/** The most of this item one order can hold; asking for more is refused, never silently cut. */
+function payments_item_max_quantity(array $item): int
+{
+    return max(1, min(99, (int) ($item['max_quantity_per_order'] ?? 1)));
+}
+
 function payments_calculate_item_quote(array $item, int $quantity, string $discountCode = ''): array
 {
-    $maxQuantity = max(1, min(99, (int) ($item['max_quantity_per_order'] ?? 1)));
-    $quantity = max(1, min($maxQuantity, $quantity));
+    $quantity = max(1, min(payments_item_max_quantity($item), $quantity));
     $unitPrice = max(0, (int) ($item['price'] ?? 0));
     $subtotal = $unitPrice * $quantity;
     $normalizedCode = payments_normalize_discount_code_text($discountCode);
@@ -1742,8 +1764,10 @@ function payments_order_public_result_payload(array $order, ?array $item = null)
         $message = (string) ($item['success_message'] ?? 'پرداخت شما با موفقیت تایید شد.');
     } elseif (in_array($status, [PAYMENTS_ORDER_STATUS_FAILED, PAYMENTS_ORDER_STATUS_CANCELED, PAYMENTS_ORDER_STATUS_EXPIRED], true)) {
         $message = (string) ($item['failure_message'] ?? 'پرداخت شما ناموفق بود.');
+    } elseif (!empty($order['gateway_response_snapshot']['awaiting_gateway'])) {
+        $message = 'پاسخ درگاه برای این پرداخت هنوز نرسیده است. اگر مبلغ از حساب شما کم شده، دوباره پرداخت نکنید؛ نتیجه همین‌جا به‌روز می‌شود.';
     } else {
-        $message = 'پرداخت هنوز در حال بررسی است.';
+        $message = 'این پرداخت در درگاه کامل نشده است.';
     }
 
     $cartItems = payments_normalize_cart_order_items($order['cart_items'] ?? []);
@@ -1766,6 +1790,8 @@ function payments_order_public_result_payload(array $order, ?array $item = null)
         'id' => (int) ($order['id'] ?? 0),
         'status' => $status,
         'statusLabel' => $statusLabel,
+        'awaitingGateway' => $status === PAYMENTS_ORDER_STATUS_PENDING
+            && !empty($order['gateway_response_snapshot']['awaiting_gateway']),
         'message' => $message,
         'quantity' => max(1, (int) ($order['quantity'] ?? 1)),
         'unitPrice' => max(0, (int) ($order['unit_price'] ?? 0)),

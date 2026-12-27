@@ -80,6 +80,11 @@ class FakeGateway(BaseHTTPRequestHandler):
         self.wfile.write(b"Unpaid test gateway receiver")
 
 
+def start_count():
+    """Launch links requested; verify and inquiry calls create nothing at the provider."""
+    return sum("callbackUrl" in payload for payload in FakeGateway.requests)
+
+
 def browser_check(document, headers, gateway_origin):
     from playwright.sync_api import sync_playwright
 
@@ -234,7 +239,10 @@ def main():
                     "merchant": "synthetic-merchant",
                     "trackId": voice["payload"]["trackId"],
                 }, FakeGateway.requests[-1]
-                assert len(FakeGateway.requests) == 7, "unexpected provider request count after two intentional stale retries"
+                starts = [p for p in FakeGateway.requests if "callbackUrl" in p]
+                assert len(starts) == 6, "unexpected provider start count after two intentional stale retries"
+                # Two refreshes and one voice verify, each a verify plus a read-only inquiry.
+                assert len(FakeGateway.requests) - len(starts) == 6, FakeGateway.requests
                 assert all(
                     urlsplit(p["callbackUrl"]).hostname == "dentistry1402tums.ir"
                     for p in FakeGateway.requests if "callbackUrl" in p
@@ -259,7 +267,7 @@ def main():
                 first_pdf = request(endpoint, secret, pdf_payload)
                 assert first_pdf["status"] == 200, first_pdf
                 pdf_token = first_pdf["payload"]["orderToken"]
-                count_before_same_offer = len(FakeGateway.requests)
+                count_before_same_offer = start_count()
                 fresh_callback = dict(
                     pdf_payload,
                     requestId=hashlib.sha256(b"pdf-attempt-two").hexdigest(),
@@ -268,7 +276,7 @@ def main():
                 assert reused_pdf["status"] == 200, reused_pdf
                 assert reused_pdf["payload"]["orderToken"] == pdf_token
                 assert reused_pdf["payload"]["alreadyCreated"] is True
-                assert len(FakeGateway.requests) == count_before_same_offer
+                assert start_count() == count_before_same_offer
                 store_path = Path(directory) / "storage/payments/store.json"
                 store = json.loads(store_path.read_text(encoding="utf-8"))
                 pdf_order = next(o for o in store["orders"] if o["public_token"] == pdf_token)
@@ -286,7 +294,7 @@ def main():
                 assert renewed_pdf["status"] == 200, renewed_pdf
                 assert renewed_pdf["payload"]["orderToken"] == pdf_token
                 assert renewed_pdf["payload"]["gatewayRefreshed"] is True
-                assert len(FakeGateway.requests) == count_before_same_offer + 1
+                assert start_count() == count_before_same_offer + 1
                 store = json.loads(store_path.read_text(encoding="utf-8"))
                 pdf_orders = [o for o in store["orders"] if o["public_token"] == pdf_token]
                 assert len(pdf_orders) == 1 and pdf_orders[0]["authority"] != old_track
@@ -351,10 +359,10 @@ def main():
                 assert cart_value["discountAmountRials"] == 30000, cart_value
                 assert cart_value["amountRials"] == 270000, cart_value
                 assert len(cart_value["cartItems"]) == 2, cart_value
-                provider_count = len(FakeGateway.requests)
+                provider_count = start_count()
                 cart_duplicate = request(endpoint, secret, cart_payload)
                 assert cart_duplicate["status"] == 200, cart_duplicate
-                assert len(FakeGateway.requests) == provider_count, "duplicate cart checkout contacted provider"
+                assert start_count() == provider_count, "duplicate cart checkout contacted provider"
                 assert cart_duplicate["payload"]["orderToken"] == cart_value["orderToken"]
                 created_orders.append(("telegram", cart_value["orderToken"]))
 
@@ -391,7 +399,7 @@ def main():
                 )
                 assert standalone_blocked["status"] == 409, standalone_blocked
                 assert standalone_blocked["payload"].get("code") == "PRODUCT_PURCHASE_LIMIT_REACHED", standalone_blocked
-                assert len(FakeGateway.requests) == provider_count, "cart reservation was bypassed"
+                assert start_count() == provider_count, "cart reservation was bypassed"
                 print("cart checkout + discount + idempotency + shared reservation accounting passed")
 
                 def bulk_ai_items(count, prefix):
@@ -470,11 +478,11 @@ def main():
                             if item.get("public_token") == value["orderToken"]
                         )
                         assert order["cart_items"][-1]["discount_amount"] == 0, order["cart_items"][-1]
-                    duplicate_provider_count = len(FakeGateway.requests)
+                    duplicate_provider_count = start_count()
                     duplicate = request(endpoint, secret, bulk_payload)
                     assert duplicate["status"] == 200, duplicate
                     assert duplicate["payload"]["orderToken"] == value["orderToken"], duplicate
-                    assert len(FakeGateway.requests) == duplicate_provider_count, "bulk retry contacted provider"
+                    assert start_count() == duplicate_provider_count, "bulk retry contacted provider"
                 stack_items = bulk_ai_items(11, "stack")
                 stack_subtotal = 11 * 390000
                 stack_auto = stack_subtotal * 20 // 100
@@ -506,7 +514,7 @@ def main():
                 assert sum(int(item.get("paidAmountRials") or 0) for item in stacked_value["cartItems"]) == stacked_value["amountRials"], stacked_value
                 assert sum(int(item.get("discountAmountRials") or 0) for item in stacked_value["cartItems"]) == stacked_value["discountAmountRials"], stacked_value
 
-                bulk_provider_count = len(FakeGateway.requests)
+                bulk_provider_count = start_count()
                 print("AI bulk thresholds 10/11/15/16/33 + mixed-cart scope + coupon stacking passed")
 
                 # Provider resolution must fail closed when a managed store has
@@ -522,7 +530,7 @@ def main():
                     amountRials=200000, callbackToken="a" * 32))
                 assert ambiguous["status"] == 503, ambiguous
                 assert ambiguous["payload"].get("code") == "VOICE_PAYMENT_GATEWAY_AMBIGUOUS", ambiguous
-                assert len(FakeGateway.requests) == bulk_provider_count, "ambiguous gateway selection contacted provider"
+                assert start_count() == bulk_provider_count, "ambiguous gateway selection contacted provider"
 
                 for gateway_record in payment_store["gateways"]:
                     gateway_record["is_enabled"] = False
@@ -532,7 +540,7 @@ def main():
                     amountRials=200000, callbackToken="b" * 32))
                 assert unavailable["status"] == 503, unavailable
                 assert unavailable["payload"].get("code") == "VOICE_PAYMENT_GATEWAY_UNAVAILABLE", unavailable
-                assert len(FakeGateway.requests) == bulk_provider_count, "unavailable gateway selection contacted provider"
+                assert start_count() == bulk_provider_count, "unavailable gateway selection contacted provider"
                 no_redirect = build_opener(ProxyHandler({}), NoRedirect())
                 for platform, token in created_orders:
                     try:

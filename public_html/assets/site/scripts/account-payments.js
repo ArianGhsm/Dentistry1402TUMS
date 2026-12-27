@@ -172,7 +172,20 @@
     }
 
     function money(value) {
-        return (Math.max(0, Number(value) || 0)).toLocaleString("fa-IR") + " ریال";
+        /* Stored amounts are rials; every amount on the site is shown in toman. */
+        return Math.round(Math.max(0, Number(value) || 0) / 10).toLocaleString("fa-IR") + " تومان";
+    }
+
+    /* The owner types rials, as the gateway needs them; the same amount in toman stands right under the field. */
+    function tomanHint(inputId) {
+        return '<small class="payments-toman-hint" data-toman-for="' + inputId + '">برابر با ۰ تومان</small>';
+    }
+
+    function syncTomanHints() {
+        Array.prototype.slice.call(document.querySelectorAll("[data-toman-for]")).forEach(function (node) {
+            var input = $(node.getAttribute("data-toman-for"));
+            node.textContent = "برابر با " + money(normalizeDigits(input ? input.value : "").replace(/\D+/g, ""));
+        });
     }
 
     function normalizeDigits(value) {
@@ -562,7 +575,7 @@
                 '  <label><span>کد</span><input data-discount-code type="text" dir="ltr" maxlength="40" value="' + escapeHtml(entry.code) + '" placeholder="TUMS10"></label>',
                 '  <label><span>عنوان</span><input data-discount-label type="text" maxlength="120" value="' + escapeHtml(entry.label || "") + '" placeholder="تخفیف دانشجویی"></label>',
                 '  <label><span>نوع</span><select data-discount-type><option value="fixed"' + (type === "fixed" ? " selected" : "") + '>مبلغ ثابت</option><option value="percent"' + (type === "percent" ? " selected" : "") + '>درصد</option></select></label>',
-                '  <label><span>مقدار</span><input data-discount-amount type="text" inputmode="numeric" dir="ltr" data-latin-digits="true" value="' + escapeHtml(String(entry.amount || "")) + '" placeholder="' + (type === "percent" ? "10" : "50000") + '"></label>',
+                '  <label><span>' + (type === "percent" ? "درصد تخفیف" : "مبلغ تخفیف (ریال)") + '</span><input data-discount-amount type="text" inputmode="numeric" dir="ltr" data-latin-digits="true" value="' + escapeHtml(String(entry.amount || "")) + '" placeholder="' + (type === "percent" ? "10" : "50000") + '"></label>',
                 '  <label><span>انقضا</span><input data-discount-expires type="datetime-local" value="' + escapeHtml(toDatetimeLocal(entry.expiresAt || "")) + '"></label>',
                 '  <label class="payments-discount-row__toggle"><input data-discount-enabled type="checkbox"' + (entry.isEnabled ? " checked" : "") + '><span>فعال</span></label>',
                 '  <button class="shell-action-btn shell-action-btn-danger" type="button" data-payment-remove-discount="' + escapeHtml(String(index)) + '">حذف</button>',
@@ -874,7 +887,7 @@
             '        <div class="payments-owner-preview__chips"><span id="payments-preview-category">سفارش گروهی</span><span id="payments-preview-status">غیرفعال</span></div>',
             '        <h5 id="payments-preview-title">عنوان آیتم خرید</h5>',
             '        <p id="payments-preview-short">پیش‌نمایش کارت عمومی آیتم.</p>',
-            '        <strong id="payments-preview-price">۰ ریال</strong>',
+            '        <strong id="payments-preview-price">۰ تومان</strong>',
             '        <div id="payments-preview-meta" class="payments-owner-preview__meta"></div>',
             '      </div>',
             '      <div class="payments-owner-preview__actions">',
@@ -941,7 +954,7 @@
             '<section' + panelAttrs("sale") + '>',
             '  <div class="payments-form-section__head"><span>۲</span><div><h5>قیمت، ظرفیت و بازه فروش</h5><p>مقادیر عملیاتی پرداخت و محدودیت سفارش.</p></div></div>',
             '  <div class="payments-form-grid">',
-            field("payments-item-price", "قیمت واحد برای درگاه (ریال)", "text", "1200000", true, "", "12", "ltr", "inputmode=\"numeric\" data-latin-digits=\"true\""),
+            field("payments-item-price", "قیمت واحد برای درگاه (ریال)", "text", "1200000", true, "", "12", "ltr", "inputmode=\"numeric\" data-latin-digits=\"true\"").replace(/<\/div>$/, tomanHint("payments-item-price") + "</div>"),
             field("payments-item-max-quantity", "حداکثر تعداد هر سفارش", "text", "1", false, "", "3", "ltr", "inputmode=\"numeric\" data-latin-digits=\"true\""),
             field("payments-item-capacity", "ظرفیت موجودی", "text", "اختیاری", false, "", "8", "ltr", "inputmode=\"numeric\" data-latin-digits=\"true\""),
             field("payments-item-starts-at", "زمان شروع", "datetime-local", "", false),
@@ -1173,6 +1186,7 @@
         if ($("payments-preview-title")) $("payments-preview-title").textContent = title;
         if ($("payments-preview-short")) $("payments-preview-short").textContent = shortDescription;
         if ($("payments-preview-price")) $("payments-preview-price").textContent = money(price || 0);
+        syncTomanHints();
         if ($("payments-preview-meta")) {
             $("payments-preview-meta").innerHTML = [
                 "<span><b>ظرفیت</b>" + escapeHtml(capacity ? Number(capacity).toLocaleString("fa-IR") : "نامحدود") + "</span>",
@@ -1500,7 +1514,7 @@
             '    <input id="payments-collection-id" type="hidden">',
             '    <input id="payments-collection-image" type="hidden">',
             '    <div class="payments-filter-row payments-filter-row--full"><label for="payments-collection-title">عنوان هزینه</label><input id="payments-collection-title" type="text" maxlength="160" required placeholder="مثلا هزینه روپوش یا اردو"></div>',
-            '    <div class="payments-filter-row"><label for="payments-collection-amount">مبلغ (ریال)</label><input id="payments-collection-amount" type="text" inputmode="numeric" dir="ltr" data-latin-digits="true" required placeholder="500000"></div>',
+            '    <div class="payments-filter-row"><label for="payments-collection-amount">مبلغ (ریال)</label><input id="payments-collection-amount" type="text" inputmode="numeric" dir="ltr" data-latin-digits="true" required placeholder="500000">' + tomanHint("payments-collection-amount") + "</div>",
             '    <div class="payments-filter-row"><label for="payments-collection-status">وضعیت</label><select id="payments-collection-status"><option value="active">فعال</option><option value="inactive">غیرفعال</option></select></div>',
             '    <div class="payments-filter-row payments-filter-row--full payments-collection-image-row"><label for="payments-collection-image-file">تصویر اختیاری لینک</label><input id="payments-collection-image-file" type="file" accept="image/jpeg,image/png,image/webp"><div id="payments-collection-image-preview" class="payments-collection-image-preview"><span>بدون تصویر</span></div><small id="payments-collection-image-status">تصویر اختیاری است و در صفحه پرداخت نمایش داده می‌شود.</small></div>',
             '    <div class="payments-filter-row payments-filter-row--full"><label for="payments-collection-gateway">درگاه پیش‌فرض این لینک</label><select id="payments-collection-gateway">' + collectionGatewayOptions("") + "</select></div>",
@@ -1577,6 +1591,7 @@
         if ($("payments-collection-collect-phone")) $("payments-collection-collect-phone").checked = true;
         if ($("payments-collection-collect-student")) $("payments-collection-collect-student").checked = false;
         updateCollectionImagePreview();
+        syncTomanHints();
         if ($("payments-collection-image-status")) $("payments-collection-image-status").textContent = "تصویر اختیاری است و در صفحه پرداخت نمایش داده می‌شود.";
         if (clearFeedback !== false) {
             setFeedback(feedbackNode, "", "");
@@ -1592,6 +1607,7 @@
         writeField("payments-collection-id", collection.id || "");
         writeField("payments-collection-title", collection.title || "");
         writeField("payments-collection-amount", String(collection.amount || ""));
+        syncTomanHints();
         writeField("payments-collection-status", collection.status || "inactive");
         if ($("payments-collection-gateway")) {
             $("payments-collection-gateway").innerHTML = collectionGatewayOptions(collection.gateway || "");
@@ -2672,6 +2688,9 @@
         }
         if (event.target && event.target.closest("#payments-item-form")) {
             updateItemPreview();
+        }
+        if (event.target && event.target.id === "payments-collection-amount") {
+            syncTomanHints();
         }
     });
 

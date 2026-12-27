@@ -575,6 +575,15 @@ body.exam-payment-page .exam-payment-result.is-success {
     background: color-mix(in srgb, var(--success-color) 6%, transparent);
 }
 
+body.exam-payment-page .exam-payment-result.is-pending {
+    border-inline-start-color: var(--warning-color, var(--border-color-strong));
+    background: var(--surface-muted);
+}
+
+body.exam-payment-page .exam-payment-result .exam-payment-secondary-btn {
+    margin-top: 0.7rem;
+}
+
 body.exam-payment-page .exam-payment-result.is-error {
     border-inline-start-color: var(--danger-color);
     background: color-mix(in srgb, var(--danger-color) 6%, transparent);
