@@ -228,6 +228,18 @@ def main():
                 reconcile("--limit=60", "--recheck-unclear")
                 check(order(closed)["status"] == "success", "an order closed by an unclear answer can be recovered", order(closed)["status"])
 
+                # A cancelled newer attempt must not end the questions while an earlier launch page can still be paid.
+                Zibal.tracks["960001"] = {"status": -1, "mode": "", "amount": 450000, "orderId": ""}
+                reissued, _ = add(3, extra={"startHistory": [{"authority": "960001", "result": {}}]})
+                Zibal.tracks["960001"]["orderId"] = reissued
+                reconcile("--limit=60")
+                check(order(reissued)["status"] == "pending", "an order with an open earlier attempt stays open", order(reissued)["status"])
+                Zibal.tracks["960001"]["status"] = 2
+                last_check = Path(directory, "storage/payments/checks", f"{order(reissued)['id']}.json")
+                last_check.write_text(json.dumps({**json.loads(last_check.read_text()), "at": int(time.time()) - 86400}))
+                reconcile("--limit=60")
+                check(order(reissued)["status"] == "success", "a later payment on the earlier page is found", order(reissued)["status"])
+
                 # Bot checkout: no second launch page while the first one may have been paid.
                 endpoint, secret = origin + "/api/bot_api.php?action=service", bytes.fromhex("ab" * 32)
                 items = [dict(itemKey="offer:settle_cart_fixture_%d" % n, kind="offer", offerRef="settle_cart_fixture_%d" % n, title="Synthetic %d" % n,
