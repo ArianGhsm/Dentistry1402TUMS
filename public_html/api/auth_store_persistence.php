@@ -13,6 +13,43 @@ function dent_auth_store_backup_path(): string
     return dent_storage_path('auth/users.backup.json');
 }
 
+/**
+ * Serialize read-modify-write cycles on users.json. Call before loading the store that will be
+ * saved: it waits for other writers and drops the request cache so the next load sees their data.
+ * Re-entrant; the lock ends with dent_auth_store_end_update() or with the request.
+ */
+function dent_auth_store_begin_update(): void
+{
+    $lock = &dent_auth_store_update_lock_ref();
+    if (is_resource($lock)) {
+        return;
+    }
+    $lockPath = dent_auth_store_path() . '.lock';
+    dent_ensure_directory(dirname($lockPath));
+    $handle = @fopen($lockPath, 'c');
+    if ($handle === false || !@flock($handle, LOCK_EX)) {
+        throw new DentJsonPersistenceException('AUTH_STORE_LOCK_FAILED', 'Unable to lock the auth store');
+    }
+    $lock = $handle;
+    dent_auth_store_runtime_cache(null, false, true);
+}
+
+function dent_auth_store_end_update(): void
+{
+    $lock = &dent_auth_store_update_lock_ref();
+    if (is_resource($lock)) {
+        @flock($lock, LOCK_UN);
+        @fclose($lock);
+    }
+    $lock = null;
+}
+
+function &dent_auth_store_update_lock_ref()
+{
+    static $lock = null;
+    return $lock;
+}
+
 function dent_auth_store_seed_payload(): array
 {
     return [

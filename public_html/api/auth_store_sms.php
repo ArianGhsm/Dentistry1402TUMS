@@ -137,6 +137,7 @@ function dent_sms_resolved_config(): array
 
 function dent_sms_health_store_update(bool $ok, string $message): void
 {
+    dent_auth_meta_begin_update();
     $meta = dent_load_auth_meta_store();
     if (!is_array($meta['sms'] ?? null)) {
         $meta['sms'] = dent_default_auth_meta_store()['sms'];
@@ -168,6 +169,7 @@ function dent_sms_status_payload(): array
 
 function dent_save_sms_owner_config(array $input): array
 {
+    dent_auth_meta_begin_update();
     $meta = dent_load_auth_meta_store();
     if (!is_array($meta['sms'] ?? null)) {
         $meta['sms'] = dent_default_auth_meta_store()['sms'];

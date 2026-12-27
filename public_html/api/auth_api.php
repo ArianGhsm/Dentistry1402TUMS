@@ -469,7 +469,16 @@ if ($action === 'login') {
         dent_error('شماره دانشجویی و رمز عبور را وارد کن.', 422);
     }
 
+    $waitSeconds = dent_login_throttle_wait_seconds($studentNumber);
+    if ($waitSeconds > 0) {
+        dent_error('تعداد تلاش‌های ناموفق زیاد بوده است. چند دقیقهٔ دیگر دوباره تلاش کن یا با کد پیامکی وارد شو.', 429, [
+            'loggedOut' => true,
+            'retryAfterSeconds' => $waitSeconds,
+        ]);
+    }
+
     $user = dent_verify_credentials($studentNumber, $password);
+    dent_login_throttle_record($studentNumber, $user !== null);
     if ($user === null) {
         dent_error('شماره دانشجویی یا رمز عبور اشتباه است.', 401, ['loggedOut' => true]);
     }
@@ -490,6 +499,9 @@ if ($action === 'login') {
 }
 
 if ($action === 'logout') {
+    if (dent_request_method() !== 'POST') {
+        dent_error('متد خروج نامعتبر است.', 405);
+    }
     dent_logout_user();
 
     dent_json_response([
@@ -609,11 +621,16 @@ if ($action === 'changePassword') {
     $_SESSION['auth_at'] = time();
     unset($_SESSION['auth_session_public_id'], $_SESSION['auth_session_touch_at'], $_SESSION['auth_session_csrf_token']);
     dent_auth_session_register((string) $updatedUser['studentNumber'], true);
+    dent_auth_session_revoke_all_for(
+        (string) $updatedUser['studentNumber'],
+        'password-changed',
+        trim((string) ($_SESSION['auth_session_public_id'] ?? ''))
+    );
 
     dent_json_response([
         'success' => true,
         'user' => dent_public_user($updatedUser),
-        'message' => 'رمز عبور با موفقیت تغییر کرد.',
+        'message' => 'رمز عبور تغییر کرد و ورودهای دیگر این حساب بسته شدند.',
     ]);
 }
 
@@ -857,12 +874,12 @@ if ($action === 'saveSmsConfig') {
 }
 
 if ($action === 'smsHealthCheck') {
-    if (!in_array(dent_request_method(), ['POST', 'GET'], true)) {
+    if (dent_request_method() !== 'POST') {
         dent_error('متد بررسی سلامت پیامک نامعتبر است.', 405);
     }
 
     $viewer = dent_require_owner();
-    $phoneNumber = (string) ($_POST['phoneNumber'] ?? ($_GET['phoneNumber'] ?? ''));
+    $phoneNumber = (string) ($_POST['phoneNumber'] ?? '');
     $health = dent_sms_health_check($phoneNumber === '' ? null : $phoneNumber);
 
     dent_json_response([
@@ -1088,7 +1105,7 @@ if ($action === 'ownerSetUserRotation') {
 }
 
 if ($action === 'ownerMarkCampusStudents') {
-    if (!in_array(dent_request_method(), ['POST', 'GET'], true)) {
+    if (dent_request_method() !== 'POST') {
         dent_error('متد تخصیص دانشجوی پردیس نامعتبر است.', 405);
     }
 
@@ -1184,7 +1201,7 @@ if ($action === 'importCohortUsers') {
     }
 
     $cohortKey = dent_requested_cohort_key((string) ($_POST['cohortKey'] ?? ''));
-    dent_require_cohort_manager($cohortKey);
+    $viewer = dent_require_cohort_manager($cohortKey);
 
     $entries = [];
     $file = $_FILES['usersFile'] ?? null;
@@ -1225,7 +1242,7 @@ if ($action === 'importCohortUsers') {
     }
 
     $replaceExisting = dent_parse_bool($_POST['replaceExisting'] ?? false, false);
-    $result = dent_owner_sync_cohort_users($cohortKey, $entries, $defaultPassword, $replaceExisting);
+    $result = dent_owner_sync_cohort_users($cohortKey, $entries, $defaultPassword, $replaceExisting, ($viewer['role'] ?? '') === 'owner');
     dent_grades_set_active_cohort($cohortKey);
     foreach (($result['removedStudentNumbers'] ?? []) as $removedStudentNumber) {
         dent_owner_remove_grades_row((string) $removedStudentNumber);
@@ -1320,7 +1337,7 @@ if ($action === 'ownerImportGrades') {
     }
 
     $cohortKey = dent_requested_cohort_key((string) ($_POST['cohortKey'] ?? dent_requested_cohort_key()));
-    dent_require_cohort_manager($cohortKey);
+    $viewer = dent_require_cohort_manager($cohortKey);
     dent_grades_set_active_cohort($cohortKey);
 
     $result = null;
@@ -1354,7 +1371,7 @@ if ($action === 'ownerImportGrades') {
 
     dent_json_response(array_merge($result, [
         'message' => 'Import نمرات انجام شد.',
-        'users' => dent_list_public_users(true),
+        'users' => dent_management_visible_users($viewer, true),
     ]));
 }
 
@@ -1364,14 +1381,14 @@ if ($action === 'ownerDeleteGradeCourse') {
     }
 
     $cohortKey = dent_requested_cohort_key((string) ($_POST['cohortKey'] ?? dent_requested_cohort_key()));
-    dent_require_cohort_manager($cohortKey);
+    $viewer = dent_require_cohort_manager($cohortKey);
     dent_grades_set_active_cohort($cohortKey);
     $courseKey = (string) ($_POST['courseKey'] ?? '');
     $result = dent_owner_delete_grade_course($courseKey);
 
     dent_json_response(array_merge($result, [
         'message' => 'درس از همه کارنامه‌ها حذف شد.',
-        'users' => dent_list_public_users(true),
+        'users' => dent_management_visible_users($viewer, true),
     ]));
 }
 
@@ -1381,7 +1398,7 @@ if ($action === 'ownerResetGradebook') {
     }
 
     $cohortKey = dent_requested_cohort_key((string) ($_POST['cohortKey'] ?? dent_requested_cohort_key()));
-    dent_require_cohort_manager($cohortKey);
+    $viewer = dent_require_cohort_manager($cohortKey);
     dent_grades_set_active_cohort($cohortKey);
     $confirm = trim((string) ($_POST['confirm'] ?? ''));
     if ($confirm !== 'RESET') {
@@ -1391,7 +1408,7 @@ if ($action === 'ownerResetGradebook') {
     $result = dent_owner_reset_gradebook();
     dent_json_response(array_merge($result, [
         'message' => 'همه نمرات و درس‌ها از کارنامه حذف شدند.',
-        'users' => dent_list_public_users(true),
+        'users' => dent_management_visible_users($viewer, true),
     ]));
 }
 

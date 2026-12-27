@@ -6,7 +6,7 @@
     missingok
     notifempty
     su root adm
-    create 0640 www-data adm
+    create 0640 dentweb adm
     postrotate
         systemctl reload php8.3-fpm >/dev/null 2>&1 || true
     endscript
