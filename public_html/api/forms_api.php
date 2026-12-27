@@ -1307,10 +1307,17 @@ function forms_form_has_payment_field(array $form): bool
 
 function forms_recent_identical_response(array $store, string $formId, string $identityKey, array $answers): ?array
 {
+    // Exact text: "001234" and "1234" are different answers.
+    $fingerprint = static function (mixed $value): string {
+        $value = is_array($value) ? $value : [];
+        ksort($value);
+        return (string) json_encode($value, JSON_UNESCAPED_UNICODE);
+    };
+    $sent = $fingerprint($answers);
     foreach (forms_responses_for_form($store, $formId) as $response) {
         if ((string) ($response['identity']['key'] ?? '') === $identityKey
             && (int) ($response['updatedAt'] ?? 0) > time() - 600
-            && ($response['answers'] ?? null) == $answers) {
+            && hash_equals($sent, $fingerprint($response['answers'] ?? null))) {
             return $response;
         }
     }

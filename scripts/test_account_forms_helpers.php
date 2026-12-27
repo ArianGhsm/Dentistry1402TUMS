@@ -51,6 +51,9 @@ foreach (['forms_response_for_identity', 'forms_form_has_payment_field', 'forms_
 $store = ['responses' => ['r1' => ['id' => 'r1', 'formId' => 'f', 'updatedAt' => time() - 60, 'submittedAt' => time() - 60, 'identity' => ['key' => 'u1'], 'answers' => ['q' => 'a']]]];
 check((forms_recent_identical_response($store, 'f', 'u1', ['q' => 'a'])['id'] ?? '') === 'r1', 'the same answers sent again update the first response');
 check(forms_recent_identical_response($store, 'f', 'u1', ['q' => 'b']) === null, 'different answers become a new response');
+$store['responses']['r1']['answers'] = ['q' => '1234'];
+check(forms_recent_identical_response($store, 'f', 'u1', ['q' => '001234']) === null, 'numbers written differently are different answers');
+$store['responses']['r1']['answers'] = ['q' => 'a'];
 check(forms_recent_identical_response($store, 'f', 'u2', ['q' => 'a']) === null, 'another person gets their own response');
 check(forms_form_has_payment_field(['fields' => [['type' => 'payment']]]) && !forms_form_has_payment_field(['fields' => [['type' => 'short_text']]]), 'payment forms are recognised');
 echo "Account and form helper checks passed.\n";
