@@ -647,3 +647,6 @@ body.exam-payment-page :is(.exam-payment-btn, .exam-payment-secondary-btn):activ
         transition-duration: .01ms !important;
     }
 }
+
+body.exam-payment-page [data-exam-payment-retry] { margin-block-start: 0.8rem; }
+body.exam-payment-page .exam-payment-link { display: inline-flex; align-items: center; min-height: 44px; }

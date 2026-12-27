@@ -532,11 +532,15 @@ function dent_read_json_file(string $path, $default)
     return $decoded;
 }
 
-function dent_write_json_file(string $path, $payload, bool $lockAlreadyHeld = false): void
+/**
+ * @param array{currentVerified?:bool,compact?:bool} $options currentVerified: the caller already decoded this file
+ *        under its own lock, so it is not read and decoded a second time; compact: no indentation (large stores).
+ */
+function dent_write_json_file(string $path, $payload, bool $lockAlreadyHeld = false, array $options = []): void
 {
     dent_ensure_directory(dirname($path));
 
-    $flags = JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES;
+    $flags = (empty($options['compact']) ? JSON_PRETTY_PRINT : 0) | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES;
     if (defined('JSON_INVALID_UTF8_SUBSTITUTE')) {
         $flags |= JSON_INVALID_UTF8_SUBSTITUTE;
     }
@@ -560,7 +564,7 @@ function dent_write_json_file(string $path, $payload, bool $lockAlreadyHeld = fa
     }
     $temp = '';
     try {
-        if (is_file($path)) {
+        if (empty($options['currentVerified']) && is_file($path)) {
             $current = @file_get_contents($path);
             if ($current === false || trim($current) === '') {
                 throw new DentJsonPersistenceException('JSON_STORE_UNREADABLE', 'Existing JSON store is unreadable or empty');
