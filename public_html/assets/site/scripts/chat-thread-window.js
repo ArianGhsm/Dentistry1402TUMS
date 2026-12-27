@@ -62,7 +62,11 @@
     function reconcile(messages, page) {
       if (!page || page.windowRefresh !== true) return messages;
       var from = whole(page.windowFrom);
-      var latest = whole(page.latestMessageId);
+      // When the newest message is the deleted one, the server's tail is already below it: include what was confirmed before.
+      // Messages above both are local sends that are not confirmed yet.
+      var known = state.threadWindow;
+      var confirmed = known && known.conversationId === state.activeConversationId ? whole(known.cursor) : 0;
+      var latest = Math.max(whole(page.latestMessageId), confirmed);
       var alive = new Set(messages.map(function (message) { return message.id; }));
       Array.from(state.messages.keys()).forEach(function (id) {
         if (id >= from && id <= latest && !alive.has(id)) removeMessageFromDom(id);

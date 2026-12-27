@@ -17,6 +17,11 @@ const fresh = api.reconcile([{ id: 5, text: "edited" }, { id: 7, text: "late" }]
 assert.deepStrictEqual(Array.from(fresh, (m) => m.id), [5, 7]);
 assert.deepStrictEqual(removed, [6], "a deleted message leaves; my newer one stays");
 
+api.accept({ latestMessageId: 7, windowFrom: 5, windowVersion: "v2" }, "c", false);
+state.messages.set(7, { id: 7, text: "late" });
+api.reconcile([{ id: 5, text: "edited" }], { windowRefresh: true, windowFrom: 5, latestMessageId: 5 });
+assert.deepStrictEqual(removed, [6, 7], "deleting the newest message removes it too; an unconfirmed send stays");
+
 api.reset();
 payload = api.addRequestParams({ full: "0", sinceId: "9" }, "c", false);
 assert.strictEqual(payload.windowVersion, "", "an unconfirmed window asks for a refresh");
