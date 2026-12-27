@@ -18,7 +18,8 @@ if (dent_request_method() !== 'GET') {
 $user = dent_require_user();
 dent_release_session_lock();
 
-$cohort = dent_resolve_accessible_cohort($user, dent_requested_cohort_key());
+// Results always come from the account's own cohort; only the owner can look into another one.
+$cohort = dent_resolve_accessible_cohort($user, search_requested_cohort($user));
 $rawQuery = (string) ($_GET['q'] ?? '');
 
 dent_json_response(search_run_query($rawQuery, $cohort));

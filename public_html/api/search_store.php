@@ -149,18 +149,30 @@ function search_notes_store_path_for_cohort(string $cohort): string
     return dent_storage_path($map[$token] ?? 'notes/1402_terms.json');
 }
 
-function search_notes_page_href(string $cohort): string
+/**
+ * The cohort to search for this account. A page address can carry another cohort
+ * (or none, which used to mean the primary one); that must not end in an error.
+ */
+function search_requested_cohort(array $user): string
 {
-    switch (search_notes_token_for_cohort($cohort)) {
-        case '1403':
-            return '/notes/1403/';
-        case '1404':
-            return '/notes/1404/';
-        case 'prosthesis-1402':
-            return '/notes/?cohort=prosthesis-1402';
-        default:
-            return '/notes/';
+    $role = dent_normalize_role((string) ($user['role'] ?? 'student'), (string) ($user['studentNumber'] ?? ''));
+
+    return $role === 'owner' ? dent_requested_cohort_key() : dent_user_cohort_key($user);
+}
+
+/**
+ * Notes, resources and DIS requests moved to the bots; their pages only show a notice,
+ * so a search result must not lead there.
+ */
+function search_href_is_retired(string $href): bool
+{
+    $path = (string) parse_url($href, PHP_URL_PATH);
+    $host = strtolower((string) parse_url($href, PHP_URL_HOST));
+    if ($host !== '' && $host !== 'dentistry1402tums.ir' && $host !== 'www.dentistry1402tums.ir') {
+        return false;
     }
+
+    return preg_match('#^/(notes|resources|dis-request)(/|$)#', $path) === 1;
 }
 
 function search_clean_href(string $href): string
@@ -189,7 +201,6 @@ function search_collect_notes(string $cohort, string $needle): array
     }
 
     $terms = is_array($store['terms'] ?? null) ? $store['terms'] : [];
-    $notesPage = search_notes_page_href($cohort);
     $results = [];
 
     foreach ($terms as $termRecord) {
@@ -218,13 +229,16 @@ function search_collect_notes(string $cohort, string $needle): array
             }
 
             $direct = search_clean_href((string) ($item['buttonUrl'] ?? ''));
+            if ($direct === '' || search_href_is_retired($direct)) {
+                continue;
+            }
             $results[] = [
                 'type' => 'note',
                 'typeLabel' => 'منبع درسی',
                 'title' => $title,
                 'subtitle' => $termTitle !== '' ? $termTitle : 'منابع درسی',
-                'href' => $direct !== '' ? $direct : $notesPage,
-                'external' => $direct !== '' && preg_match('#^https?://#i', $direct) === 1,
+                'href' => $direct,
+                'external' => preg_match('#^https?://#i', $direct) === 1,
             ];
 
             if (count($results) >= SEARCH_MAX_RESULTS_PER_SECTION) {

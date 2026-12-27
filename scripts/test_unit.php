@@ -617,6 +617,17 @@ unit_assert(
         && search_notes_token_for_cohort('prosthesis-1402') === 'prosthesis-1402',
     'search: auth cohort keys map to notes tokens'
 );
+unit_assert(
+    search_href_is_retired('/notes/1403/') && search_href_is_retired('https://dentistry1402tums.ir/resources/?x=1')
+        && !search_href_is_retired('/exams/notes/') && !search_href_is_retired('https://example.org/notes/a.pdf'),
+    'search: retired pages are not search results'
+);
+$_GET['cohort'] = 'dentistry-1402';
+unit_assert(
+    search_requested_cohort(['studentNumber' => '40311900001', 'role' => 'student', 'cohortKey' => 'dentistry-1403']) === 'dentistry-1403',
+    'search: a student always searches their own cohort'
+);
+unset($_GET['cohort']);
 
 // ---------------------------------------------------------------------------
 // Web Push: base64url helpers

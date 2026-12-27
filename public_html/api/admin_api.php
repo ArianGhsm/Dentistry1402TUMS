@@ -316,10 +316,9 @@ function admin_dashboard_payload(array $viewer): array
             ['label' => 'کاربران و ورودی‌ها', 'href' => '/account/#owner', 'group' => 'account'],
             ['label' => 'مدیریت خرید', 'href' => '/buy/manage/', 'group' => 'buy'],
             ['label' => 'مدیریت فرم‌ها', 'href' => '/forms/?manage=1', 'group' => 'forms'],
-            ['label' => 'فایل‌منیجر منابع', 'href' => '/notes/files/', 'group' => 'notes'],
             ['label' => 'مرکز آپلود', 'href' => '/files/', 'group' => 'files'],
-            ['label' => 'Pastebin', 'href' => '/paste/', 'group' => 'paste'],
-            ['label' => 'HTML uploader', 'href' => '/html-uploader/', 'group' => 'html'],
+            ['label' => 'متن‌های اشتراکی', 'href' => '/paste/', 'group' => 'paste'],
+            ['label' => 'صفحه‌های HTML', 'href' => '/html-uploader/', 'group' => 'html'],
             ['label' => 'همیاد', 'href' => '/hamiad/', 'group' => 'navid'],
         ],
     ];
