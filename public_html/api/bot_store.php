@@ -1167,7 +1167,7 @@ function dent_bot_claim_payment_result_deliveries(string $platform, array $paylo
                     : '';
                 $profile = $profilePlain !== '' ? json_decode($profilePlain, true) : null;
                 $profilePhone = is_array($profile)
-                    ? dent_normalize_phone_number((string) ($profile['phoneNumber'] ?? ''))
+                    ? dent_bot_contact_phone((string) ($profile['phoneNumber'] ?? ''))
                     : '';
                 $profilePhoneHash = $profilePhone !== ''
                     ? hash_hmac('sha256', 'bot-onboarding-phone:' . $profilePhone, dent_auth_secret_key())
@@ -1329,7 +1329,7 @@ function dent_bot_verified_onboarding_payment_user(string $platform, string $pla
             return ['user' => null];
         }
 
-        $phone = dent_normalize_phone_number((string) ($profile['phoneNumber'] ?? ''));
+        $phone = dent_bot_contact_phone((string) ($profile['phoneNumber'] ?? ''));
         $expectedPhoneHash = $phone !== ''
             ? hash_hmac('sha256', 'bot-onboarding-phone:' . $phone, dent_auth_secret_key())
             : '';

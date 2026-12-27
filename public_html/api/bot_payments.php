@@ -40,9 +40,38 @@ function dent_bot_payment_request_ref(string $platform, string $platformUserId, 
     return hash_hmac('sha256', $platform . ':' . $platformUserId . ':' . $requestId, dent_auth_secret_key());
 }
 
+/**
+ * Canonical phone of a bot profile. Profiles store either an Iranian mobile
+ * (+98…, proven by OTP) or a foreign number proven by a Telegram own-contact.
+ * A stored foreign number must never reach dent_normalize_phone_number():
+ * e.g. +961 3 123456 has ten digits starting with 9 and would be rewritten to
+ * an unrelated Iranian mobile.
+ */
+function dent_bot_contact_phone(string $value): string
+{
+    $value = trim($value);
+    if (preg_match('/^\+(?!98)[1-9][0-9]{8,12}$/', $value) === 1) {
+        return $value;
+    }
+    return dent_normalize_phone_number($value);
+}
+
+/** Payer phone kept on the order: 09… for Iran, +<country>… for a foreign number. */
+function dent_bot_payment_payer_phone(string $phoneNumber): string
+{
+    $phone = dent_bot_contact_phone($phoneNumber);
+    return $phone !== '' && !str_starts_with($phone, '+98') ? $phone : payments_normalize_phone($phoneNumber);
+}
+
+/** The gateway only understands Iranian mobiles; the field is optional there. */
+function dent_bot_payment_gateway_mobile(string $payerPhone): string
+{
+    return str_starts_with(dent_bot_payment_payer_phone($payerPhone), '+') ? '' : payments_normalize_phone($payerPhone);
+}
+
 function dent_bot_payment_profile_payer_key(string $phoneNumber): string
 {
-    $phone = dent_normalize_phone_number($phoneNumber);
+    $phone = dent_bot_contact_phone($phoneNumber);
     if ($phone === '') {
         return '';
     }
@@ -560,7 +589,7 @@ function dent_bot_create_offer_payment(array $user, string $platform, string $pl
     $payerKeys = dent_bot_payment_payer_keys($user);
     $payerKey = (string) ($payerKeys[0] ?? '');
     $payerName = dent_clean_text((string) ($user['name'] ?? ''), 120);
-    $payerPhone = payments_normalize_phone((string) ($user['phoneNumber'] ?? ''));
+    $payerPhone = dent_bot_payment_payer_phone((string) ($user['phoneNumber'] ?? ''));
     if ($payerKey === '' || $payerName === '') {
         dent_error('اطلاعات پروفایل تأییدشده برای پرداخت کامل نیست.', 422, ['code' => 'PAYMENT_PROFILE_INCOMPLETE']);
     }
@@ -724,9 +753,9 @@ function dent_bot_create_offer_payment(array $user, string $platform, string $pl
         ? (string) (($orderExtra['bot_offer_description'] ?? '') ?: $description)
         : $description;
     $gatewayAmount = $gatewayRefreshed ? max(0, (int) ($order['amount'] ?? 0)) : $amount;
-    $gatewayPhone = $gatewayRefreshed
-        ? payments_normalize_phone((string) (($order['payer_phone'] ?? '') ?: $payerPhone))
-        : $payerPhone;
+    $gatewayPhone = dent_bot_payment_gateway_mobile(
+        $gatewayRefreshed ? (string) (($order['payer_phone'] ?? '') ?: $payerPhone) : $payerPhone
+    );
     $syntheticItem = [
         'id' => 0,
         'title' => $gatewayTitle,

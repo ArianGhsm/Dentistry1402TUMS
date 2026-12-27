@@ -259,6 +259,45 @@ function dent_bot_onboarding_profile_is_primary_class_member(array $profile): bo
         && dent_bot_primary_class_account_for_student_number($studentNumber) !== null;
 }
 
+/**
+ * Telegram reports an own contact in international form, with or without "+".
+ * Returns '' for Iranian, local-form or malformed numbers; those keep using OTP.
+ */
+function dent_bot_foreign_phone_from_telegram_contact(string $value): string
+{
+    $digits = preg_replace('/\D+/u', '', dent_normalize_digits($value)) ?? '';
+    if (preg_match('/^(?!98)[1-9][0-9]{8,12}$/', $digits) !== 1) {
+        return '';
+    }
+    return '+' . $digits;
+}
+
+function dent_bot_mask_contact_phone(string $value): string
+{
+    $phone = dent_bot_contact_phone($value);
+    return $phone === '' ? '' : substr($phone, 0, 6) . '***' . substr($phone, -2);
+}
+
+/** Store a phone-verified generic profile for one bot identity. */
+function dent_bot_onboarding_store_verified_profile(
+    array &$store,
+    string $identityHash,
+    string $platform,
+    array $profile,
+    string $event
+): void {
+    $phoneHash = hash_hmac('sha256', 'bot-onboarding-phone:' . (string) $profile['phoneNumber'], dent_auth_secret_key());
+    $profileRef = substr($phoneHash, 0, 32);
+    $store['onboardingProfiles'][$profileRef] = [
+        'profileRef' => $profileRef,
+        'phoneHash' => $phoneHash,
+        'profileEncrypted' => dent_encrypt_secret_text((string) json_encode($profile, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)),
+        'updatedAt' => dent_iso_now(),
+    ];
+    $store['onboardingIdentityProfiles'][$identityHash] = $profileRef;
+    dent_bot_audit($store, $event, $identityHash, (string) ($profile['studentNumber'] ?? ''), $platform);
+}
+
 function dent_bot_onboarding_profile_public(array $profile): array
 {
     return [
@@ -270,7 +309,7 @@ function dent_bot_onboarding_profile_public(array $profile): array
         'entryYear' => dent_bot_onboarding_entry_year((string) ($profile['entryYear'] ?? '')),
         'admissionType' => dent_bot_onboarding_admission_type($profile),
         'studentNumber' => (string) ($profile['studentNumber'] ?? ''),
-        'phoneMasked' => dent_mask_phone_number((string) ($profile['phoneNumber'] ?? '')),
+        'phoneMasked' => dent_bot_mask_contact_phone((string) ($profile['phoneNumber'] ?? '')),
         'verifiedAt' => (string) ($profile['verifiedAt'] ?? ''),
         'isClassMember' => dent_bot_onboarding_profile_is_primary_class_member($profile),
         'editRequestStatus' => (string) ($profile['editRequestStatus'] ?? ''),
@@ -333,6 +372,28 @@ function dent_bot_onboarding_request_otp(string $platform, string $platformUserI
             409,
             ['code' => 'CLASS_MEMBER_CANONICAL_LINK_REQUIRED']
         );
+    }
+    // SMS codes only reach Iranian mobiles. For a foreign number, Telegram's own
+    // contact (contact.user_id == sender, checked by the signed bot) is the proof.
+    $foreignPhone = $platform === 'telegram' && ($payload['contactVerified'] ?? null) === true
+        ? dent_bot_foreign_phone_from_telegram_contact((string) ($payload['phoneNumber'] ?? ''))
+        : '';
+    if ($foreignPhone !== '') {
+        $profile['phoneNumber'] = $foreignPhone;
+        $profile['phoneVerification'] = 'telegram-contact';
+        $profile['verifiedAt'] = dent_iso_now();
+        dent_bot_store_with_lock(static function (array &$store) use ($identityHash, $platform, $profile): array {
+            dent_bot_onboarding_store_verified_profile($store, $identityHash, $platform, $profile, 'onboarding-profile-contact-verified');
+            return [];
+        });
+        return [
+            'success' => true,
+            'contractVersion' => 'bot-onboarding-v1',
+            'complete' => true,
+            'otpRequired' => false,
+            'profile' => dent_bot_onboarding_profile_public($profile),
+            'websiteAccountLinked' => false,
+        ];
     }
     $phone = dent_normalize_phone_number((string) ($payload['phoneNumber'] ?? ''));
     if ($phone === '') {
@@ -434,19 +495,9 @@ function dent_bot_onboarding_verify_otp(string $platform, string $platformUserId
     }
     $profile['phoneNumber'] = $phone;
     $profile['verifiedAt'] = dent_iso_now();
-    $phoneHash = hash_hmac('sha256', 'bot-onboarding-phone:' . $phone, dent_auth_secret_key());
-    $profileRef = substr($phoneHash, 0, 32);
-    dent_bot_store_with_lock(static function (array &$store) use ($challengeRef, $identityHash, $platform, $profile, $profileRef, $phoneHash): array {
-        $now = dent_iso_now();
-        $store['onboardingProfiles'][$profileRef] = [
-            'profileRef' => $profileRef,
-            'phoneHash' => $phoneHash,
-            'profileEncrypted' => dent_encrypt_secret_text((string) json_encode($profile, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)),
-            'updatedAt' => $now,
-        ];
-        $store['onboardingIdentityProfiles'][$identityHash] = $profileRef;
-        $store['onboardingChallenges'][$challengeRef]['usedAt'] = $now;
-        dent_bot_audit($store, 'onboarding-profile-verified', $identityHash, (string) ($profile['studentNumber'] ?? ''), $platform);
+    dent_bot_store_with_lock(static function (array &$store) use ($challengeRef, $identityHash, $platform, $profile): array {
+        dent_bot_onboarding_store_verified_profile($store, $identityHash, $platform, $profile, 'onboarding-profile-verified');
+        $store['onboardingChallenges'][$challengeRef]['usedAt'] = dent_iso_now();
         return [];
     });
     return [

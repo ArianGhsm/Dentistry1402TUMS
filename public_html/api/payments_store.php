@@ -802,7 +802,7 @@ function payments_normalize_order_record(array $seed): ?array
         'item_id' => $fallbackItemId,
         'user_id' => dent_normalize_student_number((string) ($seed['user_id'] ?? '')),
         'payer_name' => dent_clean_text((string) ($seed['payer_name'] ?? ''), 120),
-        'payer_phone' => payments_normalize_phone((string) ($seed['payer_phone'] ?? '')),
+        'payer_phone' => payments_normalize_stored_payer_phone((string) ($seed['payer_phone'] ?? '')),
         'payer_student_number' => dent_normalize_student_number((string) ($seed['payer_student_number'] ?? '')),
         'extra_form_data' => payments_normalize_extra_form_data($extraFormData),
         'cart_items' => $cartItems,
@@ -952,6 +952,13 @@ function payments_normalize_positive_int_nullable($value, int $max): ?int
     }
 
     return min($max, $normalized);
+}
+
+/** Bot orders of Telegram-verified foreign numbers keep +<country>…; the rest is Iranian. */
+function payments_normalize_stored_payer_phone(string $value): string
+{
+    $value = trim($value);
+    return preg_match('/^\+(?!98)[1-9][0-9]{8,12}$/', $value) === 1 ? $value : payments_normalize_phone($value);
 }
 
 function payments_normalize_phone(string $value): string
