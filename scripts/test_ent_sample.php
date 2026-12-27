@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../public_html/api/exams_store.php';
 require_once __DIR__ . '/../public_html/api/dentistry_curriculum.php';
 require_once __DIR__ . '/../public_html/api/exams_ent_sample_data.php';
+require_once __DIR__ . '/../public_html/api/exams_ent_by_session.php';
 
 function ent_assert(bool $ok, string $message): void
 {
@@ -15,7 +16,7 @@ function ent_assert(bool $ok, string $message): void
 $slug = 'ent-final-sample';
 $sets = [
     'class-group-52' => ['count' => 52, 'unscored' => [], 'answerMetaIndex' => 0],
-    'pardis-prediction' => ['count' => 12, 'unscored' => [], 'answerMetaIndex' => 0],
+    'pardis-prediction' => ['count' => 16, 'unscored' => [], 'answerMetaIndex' => 0],
     'dentistry-95' => ['count' => 27, 'unscored' => [4, 5]],
     'medicine-97' => ['count' => 26, 'unscored' => [1, 5, 21]],
     'online-20' => ['count' => 20, 'unscored' => [14, 20]],
@@ -23,6 +24,9 @@ $sets = [
     'medical-practice-131' => ['count' => 131, 'unscored' => [75, 108, 118, 125], 'answerMetaIndex' => 0],
     'medical-recall-26' => ['count' => 26, 'unscored' => range(1, 26), 'recall' => true, 'rationales' => 0],
 ];
+foreach (dent_exams_ent_session_exams() as $examSlug => $session) {
+    $sets[$examSlug] = ['count' => $session['count'], 'unscored' => [], 'session' => true];
+}
 
 $course = dent_exams_catalog('shared')['courses'][$slug] ?? null;
 ent_assert(is_array($course) && array_column($course['exams'], 'slug') === array_keys($sets), 'catalog');
@@ -55,7 +59,12 @@ foreach ($sets as $examSlug => $expected) {
         } else {
             $letter = ['الف', 'ب', 'ج', 'د'][$question['correctIndex']];
             $answer = $letter . ') ' . $question['options'][$question['correctIndex']];
-            ent_assert($question['answerMeta'][$expected['answerMetaIndex'] ?? 2]['value'] === $answer, $id . ' key');
+            if ($expected['session'] ?? false) {
+                ent_assert(in_array($answer, array_column($question['answerMeta'], 'value'), true), $id . ' key');
+                ent_assert($question['sourceLabel'] !== '', $id . ' source');
+            } else {
+                ent_assert($question['answerMeta'][$expected['answerMetaIndex'] ?? 2]['value'] === $answer, $id . ' key');
+            }
         }
     }
     ent_assert($unscored === $expected['unscored'], $examSlug . ' unscored');
@@ -68,9 +77,21 @@ foreach ($sets as $examSlug => $expected) {
     );
 }
 
+$placed = [];
+foreach (DENT_EXAMS_ENT_SESSIONS as $number => $session) {
+    foreach ($session['questions'] as $sourceSlug => $sourceNumbers) {
+        foreach ($sourceNumbers as $sourceNumber) {
+            $id = $sourceSlug . ' #' . $sourceNumber;
+            ent_assert(!isset($placed[$id]), $id . ' is in two sessions');
+            $placed[$id] = $number;
+        }
+    }
+}
+ent_assert(array_keys(DENT_EXAMS_ENT_SESSIONS) === range(1, 12) && count($placed) === 260, 'session split');
+
 ent_assert(dent_exams_ent_sample_questions('dentistry-95')[0]['correctIndex'] === 1, 'independent key wins over the scan mark');
 ent_assert(dent_exams_ent_sample_questions('class-group-52')[18]['correctIndex'] === 3, 'independent key wins over the photo mark');
 ent_assert(dent_exams_ent_sample_runtime_exam_payload('other', $slug, 'online-20') === null, 'cohort');
 ent_assert(dent_exams_ent_sample_runtime_exam_payload('shared', 'other', 'online-20') === null, 'course');
 
-echo "PASS: 8 ENT sets, 348 questions, one paid entitlement, term 7.\n";
+echo "PASS: 8 ENT sets, 352 questions, 12 session exams, one paid entitlement, term 7.\n";

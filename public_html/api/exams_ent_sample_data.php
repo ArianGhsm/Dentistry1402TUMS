@@ -4,6 +4,7 @@ declare(strict_types=1);
 function dent_exams_ent_sample_questions(string $examSlug): array
 {
     static $data = null;
+    dent_exams_require_optional_module('exams_ent_by_session.php');
     if ($data === null) {
         dent_exams_require_optional_module('exams_ent_sample_questions.php');
         dent_exams_require_optional_module('exams_ent_medical_practice_questions.php');
@@ -13,10 +14,11 @@ function dent_exams_ent_sample_questions(string $examSlug): array
             + dent_exams_ent_medical_practice_source()
             + dent_exams_ent_pardis_prediction_source()
             + dent_exams_ent_class_group_source();
+        $data += dent_exams_ent_by_session_source($data);
     }
     $expected = [
         'class-group-52' => ['count' => 52, 'options' => 4, 'rationales' => 4],
-        'pardis-prediction' => ['count' => 12, 'options' => 4, 'rationales' => 4],
+        'pardis-prediction' => ['count' => 16, 'options' => 4, 'rationales' => 4],
         'dentistry-95' => ['count' => 27, 'options' => 4, 'rationales' => 4],
         'medicine-97' => ['count' => 26, 'options' => 4, 'rationales' => 4],
         'online-20' => ['count' => 20, 'options' => 4, 'rationales' => 4],
@@ -24,6 +26,10 @@ function dent_exams_ent_sample_questions(string $examSlug): array
         'medical-practice-131' => ['count' => 131, 'options' => 4, 'rationales' => 4],
         'medical-recall-26' => ['count' => 26, 'options' => 0, 'rationales' => 0],
     ][$examSlug] ?? null;
+    $session = dent_exams_ent_session_exams()[$examSlug] ?? null;
+    if ($session !== null) {
+        $expected = ['count' => $session['count'], 'options' => 4, 'rationales' => 4];
+    }
     $questions = $data[$examSlug] ?? [];
     if ($expected === null || count($questions) !== $expected['count']) {
         return [];
@@ -46,8 +52,14 @@ function dent_exams_ent_sample_questions(string $examSlug): array
     return $questions;
 }
 
+function dent_exams_ent_fa_number(int $number): string
+{
+    return strtr((string) $number, ['0' => '۰', '1' => '۱', '2' => '۲', '3' => '۳', '4' => '۴', '5' => '۵', '6' => '۶', '7' => '۷', '8' => '۸', '9' => '۹']);
+}
+
 function dent_exams_ent_sample_course(): array
 {
+    dent_exams_require_optional_module('exams_ent_by_session.php');
     $slug = 'ent-final-sample';
     $path = '/exams/' . $slug . '/';
     $title = 'نمونه‌سؤالات پایان‌ترم گوش و حلق و بینی';
@@ -55,16 +67,46 @@ function dent_exams_ent_sample_course(): array
     $practiceAddedAt = '2026-12-25T18:30:00+03:30';
     $pardisAddedAt = '2026-12-27T21:45:00+03:30';
     $classGroupAddedAt = '2026-12-27T23:00:00+03:30';
+    $sessionsAddedAt = '2026-12-27T23:30:00+03:30';
+
+    $sessionExams = [];
+    foreach (dent_exams_ent_session_exams() as $examSlug => $session) {
+        $number = dent_exams_ent_fa_number($session['session']);
+        $label = 'جلسه ' . $number . ' | ' . $session['topic'] . ' — ' . dent_exams_ent_fa_number($session['count']) . ' سؤال';
+        $description = 'سؤال‌های مربوط به جلسه ' . $number . ' (' . $session['professor'] . ') از همهٔ آزمون‌های این مجموعه؛ کنار هر سؤال نوشته شده از کدام آزمون آمده است.';
+        $sessionExams[] = [
+            'slug' => $examSlug,
+            'questionCount' => $session['count'],
+            'label' => $label,
+            'title' => $label . ' | گوش و حلق و بینی',
+            'subtitle' => $description,
+            'description' => $description,
+            'eyebrow' => 'گوش و حلق و بینی | جلسه به جلسه',
+            'ctaLabel' => 'انتخاب حالت و شروع آزمون',
+            'backLabel' => 'بازگشت به نمونه‌سؤالات گوش و حلق و بینی',
+            'siteTitle' => 'ورودی ۱۴۰۲ دندانپزشکی تهران',
+            'siteSubtitle' => 'آزمون‌ها',
+            'siteBadge' => 'جلسه به جلسه',
+            'footerText' => 'ورودی ۱۴۰۲ دندانپزشکی تهران',
+            'path' => $path . $examSlug . '/',
+            'backHref' => $path,
+            'autoAdvance' => true,
+            'attemptable' => true,
+            'comingSoon' => false,
+            'countsTowardStats' => true,
+            'addedAt' => $sessionsAddedAt,
+        ];
+    }
 
     return [
         'slug' => $slug,
         'addedAt' => $addedAt,
         'title' => $title,
         'shortTitle' => 'نمونه‌سؤالات گوش و حلق و بینی',
-        'badge' => '۸ مجموعه',
-        'cardDescription' => '۵۲ سؤال ارسال‌شده در گروه کلاسی، ۱۲ سؤال پیش‌بینی پردیس، ۷۳ سؤال از سه امتحان قبلی، ۱۸۵ سؤال تطبیق‌داده‌شدهٔ پزشکی در دو آزمون ۵۴ و ۱۳۱ سؤالی و ۲۶ سؤال بدون گزینه برای مرور؛ با پاسخ تشریحی و منابع.',
+        'badge' => '۸ مجموعه + جلسه به جلسه',
+        'cardDescription' => '۵۲ سؤال ارسال‌شده در گروه کلاسی، ۱۶ سؤال پیش‌بینی پردیس، ۷۳ سؤال از سه امتحان قبلی، ۱۸۵ سؤال تطبیق‌داده‌شدهٔ پزشکی در دو آزمون ۵۴ و ۱۳۱ سؤالی و ۲۶ سؤال بدون گزینه برای مرور؛ با پاسخ تشریحی و منابع. سؤال‌ها جلسه به جلسه هم جدا شده‌اند.',
         'heroTitle' => $title,
-        'heroDescription' => 'هشت مجموعه برای آمادگی پایان‌ترم گوش و حلق و بینی: ۵۲ سؤال ارسال‌شده در گروه کلاسی، ۱۲ سؤال پیش‌بینی پردیس که از حافظه بازسازی شده، ۲۷ سؤال دندانپزشکی دی ۹۵، ۲۶ سؤال پزشکی شهریور ۹۷، یک آزمون ۲۰ سؤالی، آزمون اصلی ۵۴ سؤالی پزشکی با تطبیق استاد و مبحث، آزمون تمرینی ۱۳۱ سؤالی پزشکی با تطبیق مبحث، و ۲۶ سؤال بدون گزینه برای مرور. منبع جزوه و اختلاف با کلید فایل زیر هر سؤال آمده است. کلید رسمی استاد در دسترس نبود و سؤال‌های مبهم نمره ندارند.',
+        'heroDescription' => 'هشت مجموعه برای آمادگی پایان‌ترم گوش و حلق و بینی: ۵۲ سؤال ارسال‌شده در گروه کلاسی، ۱۶ سؤال پیش‌بینی پردیس که از حافظه بازسازی شده، ۲۷ سؤال دندانپزشکی دی ۹۵، ۲۶ سؤال پزشکی شهریور ۹۷، یک آزمون ۲۰ سؤالی، آزمون اصلی ۵۴ سؤالی پزشکی با تطبیق استاد و مبحث، آزمون تمرینی ۱۳۱ سؤالی پزشکی با تطبیق مبحث، و ۲۶ سؤال بدون گزینه برای مرور. منبع جزوه و اختلاف با کلید فایل زیر هر سؤال آمده است. کلید رسمی استاد در دسترس نبود و سؤال‌های مبهم نمره ندارند. سؤال‌هایی که قطعی مربوط به یک جلسه‌اند، در انتهای فهرست جلسه به جلسه (۱ تا ۱۲) هم آمده‌اند.',
         'path' => $path,
         'paymentTitle' => 'دسترسی به نمونه‌سؤالات گوش و حلق و بینی',
         'paymentDescription' => 'با یک بار پرداخت ۴۵ هزار تومان، هر هشت مجموعه برای همین حساب فعال می‌شود.',
@@ -99,11 +141,11 @@ function dent_exams_ent_sample_course(): array
             ],
             [
                 'slug' => 'pardis-prediction',
-                'questionCount' => 12,
-                'label' => 'سوالای پیش‌بینی پردیس — ۱۲ سؤال',
-                'title' => 'سوالای پیش‌بینی پردیس — ۱۲ سؤال | گوش و حلق و بینی',
-                'subtitle' => '۱۲ سؤال بازسازی‌شده از حافظه، با پاسخ کنترل‌شده با جزوه و تحلیل همهٔ گزینه‌ها.',
-                'description' => '۱۲ سؤال بازسازی‌شده از حافظه، با پاسخ کنترل‌شده با جزوه و تحلیل همهٔ گزینه‌ها.',
+                'questionCount' => 16,
+                'label' => 'سوالای پیش‌بینی پردیس — ۱۶ سؤال',
+                'title' => 'سوالای پیش‌بینی پردیس — ۱۶ سؤال | گوش و حلق و بینی',
+                'subtitle' => '۱۶ سؤال بازسازی‌شده از حافظه، با پاسخ کنترل‌شده با جزوه و تحلیل همهٔ گزینه‌ها.',
+                'description' => '۱۶ سؤال بازسازی‌شده از حافظه، با پاسخ کنترل‌شده با جزوه و تحلیل همهٔ گزینه‌ها.',
                 'eyebrow' => 'گوش و حلق و بینی | نمونه‌سؤالات',
                 'ctaLabel' => 'انتخاب حالت و شروع آزمون',
                 'backLabel' => 'بازگشت به نمونه‌سؤالات گوش و حلق و بینی',
@@ -253,6 +295,7 @@ function dent_exams_ent_sample_course(): array
                 'learningOnly' => true,
                 'answerCardLabel' => 'پاسخ ثبت‌شده',
             ],
+            ...$sessionExams,
         ],
     ];
 }
