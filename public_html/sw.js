@@ -1,4 +1,4 @@
-const APP_VERSION = "20261113-foot1";
+const APP_VERSION = "20261227-review1";
 const STATIC_CACHE = "dent1402-static-" + APP_VERSION;
 const PAGE_CACHE = "dent1402-pages-" + APP_VERSION;
 const MAX_PAGE_CACHE_ENTRIES = 40;
@@ -31,14 +31,7 @@ const STATIC_ASSETS = [
   "/assets/icons/icon-maskable-192.png?v=" + APP_VERSION,
   "/assets/icons/icon-maskable-512.png?v=" + APP_VERSION,
   "/assets/icons/apple-touch-icon.png?v=" + APP_VERSION,
-  "/fonts/AbarHigh-Regular.woff2",
-  "/fonts/AbarHigh-SemiBold.woff2",
-  "/fonts/AbarHigh-Bold.woff2",
-  "/fonts/AbarHigh-ExtraBold.woff2",
-  "/fonts/AbarHigh-Black.woff2",
-  "/fonts/Sahel-Black.ttf",
-  "/fonts/YekanBakh-VF.woff2",
-  "/fonts/YekanBakh-VF.woff"
+  "/fonts/YekanBakh-VF.woff2"
 ];
 
 const DYNAMIC_BYPASS = [

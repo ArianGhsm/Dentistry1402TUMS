@@ -124,7 +124,7 @@ function notifications_clean_cta_href(?string $value): string
     if ($href === '') {
         return '';
     }
-    if (!str_starts_with($href, '/') || str_starts_with($href, '//')) {
+    if (preg_match('#^/(?![/\\\\])[^\\\\\x00-\x1f]*$#', $href) !== 1) {
         return '';
     }
 
@@ -727,7 +727,7 @@ function notifications_normalize_retired_notification_ids($raw): array
         }
     }
 
-    return array_slice(array_keys($ids), -DENT_NOTIFICATIONS_MAX_RECORDS);
+    return array_slice(array_keys($ids), -2 * DENT_NOTIFICATIONS_MAX_RECORDS);
 }
 
 function notifications_strip_retired_exam_reminder_from_digest(array $record): ?array
@@ -996,9 +996,12 @@ function notifications_normalize_store(array $store): array
         return strcmp((string) ($right['id'] ?? ''), (string) ($left['id'] ?? ''));
     });
 
-    if (count($notifications) > DENT_NOTIFICATIONS_MAX_RECORDS) {
-        $notifications = array_slice($notifications, 0, DENT_NOTIFICATIONS_MAX_RECORDS, true);
-    }
+    // Daily class reminders alone fill 320 records a day; payment, form and seminar messages get their own room.
+    $kept = ['daily' => 0, 'other' => 0];
+    $notifications = array_filter($notifications, static function (array $record) use (&$kept): bool {
+        $group = str_starts_with((string) ($record['source'] ?? ''), 'academic-term') ? 'daily' : 'other';
+        return ++$kept[$group] <= DENT_NOTIFICATIONS_MAX_RECORDS;
+    });
 
     $validIds = array_fill_keys(array_keys($notifications), true);
     $userStates = [];

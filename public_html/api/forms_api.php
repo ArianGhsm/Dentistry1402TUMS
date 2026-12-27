@@ -1295,6 +1295,28 @@ function forms_response_for_identity(array $store, string $formId, string $ident
     return null;
 }
 
+function forms_form_has_payment_field(array $form): bool
+{
+    foreach ((array) ($form['fields'] ?? []) as $field) {
+        if (is_array($field) && in_array((string) ($field['type'] ?? ''), ['payment', 'receipt_payment'], true)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function forms_recent_identical_response(array $store, string $formId, string $identityKey, array $answers): ?array
+{
+    foreach (forms_responses_for_form($store, $formId) as $response) {
+        if ((string) ($response['identity']['key'] ?? '') === $identityKey
+            && (int) ($response['updatedAt'] ?? 0) > time() - 600
+            && ($response['answers'] ?? null) == $answers) {
+            return $response;
+        }
+    }
+    return null;
+}
+
 function forms_responses_for_form(array $store, string $formId): array
 {
     $responses = [];
@@ -2948,7 +2970,11 @@ if ($action === 'create') {
         'success' => true,
         'message' => forms_kind_label((string) $form['kind']) . ' ساخته شد.',
         'form' => forms_form_payload($store, $form, $user, true),
-        'forms' => array_values(array_map(static fn(array $item): array => forms_form_payload($store, $item, $user, false), $store['forms'])),
+        'forms' => array_values(array_map(
+            static fn(array $item): array => forms_form_payload($store, $item, $user, false),
+            array_filter($store['forms'], static fn(mixed $item): bool => is_array($item)
+                && forms_form_matches_active_cohort($item) && forms_can_manage($item, $user))
+        )),
     ]);
 }
 
@@ -3585,6 +3611,14 @@ if ($action === 'submit') {
         $existingResponse = forms_response_for_identity($store, $formId, $identityKey);
         if (forms_parse_bool($settings['limitOneResponse'] ?? true, true) && $existingResponse !== null && !forms_parse_bool($settings['allowEditResponse'] ?? false, false)) {
             dent_error('برای این شرکت‌کننده قبلاً پاسخ ثبت شده است.', 409);
+        }
+        // With "one response" off, each submit is a new response. Payment answers belong to one response, and the
+        // same answers sent again within ten minutes are a retry, so both keep updating the earlier one.
+        if ($existingResponse !== null
+            && !forms_parse_bool($settings['limitOneResponse'] ?? true, true)
+            && !forms_parse_bool($settings['allowEditResponse'] ?? false, false)
+            && !forms_form_has_payment_field($form)) {
+            $existingResponse = forms_recent_identical_response($store, $formId, $identityKey, $preAnswers);
         }
         // Validate per-option capacity limits (inside the lock so counts are authoritative).
         $capExcludeId = is_array($existingResponse) ? (string) ($existingResponse['id'] ?? null) : null;

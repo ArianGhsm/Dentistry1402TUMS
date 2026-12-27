@@ -1003,7 +1003,14 @@
                     });
                 }
             });
+            // Redrawing shows the receipt state; put back what was typed but not submitted yet.
+            var typedAnswers = collectAnswers();
+            var typedName = guestNameInput.value;
+            var typedPhone = guestPhoneInput.value;
             renderForm({ form: state.form, viewer: state.viewer });
+            prefillAnswers(typedAnswers);
+            guestNameInput.value = typedName;
+            guestPhoneInput.value = typedPhone;
             setFeedback(String(response.message || "رسید بارگذاری شد."), "success");
             showToast("رسید بارگذاری شد.");
         } catch (error) {
