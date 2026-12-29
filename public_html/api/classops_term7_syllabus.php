@@ -7,7 +7,7 @@ require_once __DIR__ . '/academic_term7_practical_calendar.php';
 
 // Owner-confirmed changes to individual theory occurrences are keyed by their
 // original syllabus date; the PDF-derived source date remains intact.
-const CLASSOPS_TERM7_SYLLABUS_VERSION = '1405-1406-1.corrected.22';
+const CLASSOPS_TERM7_SYLLABUS_VERSION = '1405-1406-1.corrected.23';
 
 function classops_term7_syllabus_theory_date_moves(): array
 {
@@ -120,6 +120,20 @@ function classops_term7_syllabus_extra_occurrences(): array
                 'reason' => 'انتقال کلاس رادیولوژی اندو نظری ۱ با دکتر اسدیان به دوشنبه ۲۵ آبان، ساعت ۱۲:۴۰ تا ۱۳:۴۰',
             ],
         ],
+        // Owner-announced make-up class. Its topic is not known, so it maps to no
+        // syllabus session and carries no session number (and no booklet button).
+        // Its clock is the course's Wednesday slot in the canonical timetable.
+        'partial-basics-theory' => [
+            [
+                'makeupSession' => true,
+                'sessionKey' => 'makeup-1405-10-09',
+                'sessionLabel' => 'جلسه جبرانی',
+                'title' => 'موضوع اعلام نشده',
+                'instructor' => 'دکتر حاجی محمودی',
+                'date' => '1405/10/09',
+                'reason' => 'کلاس جبرانی مبانی پارسیل نظری با دکتر حاجی محمودی، چهارشنبه ۹ دی ساعت ۰۷:۰۰ تا ۰۸:۰۰، طبق اعلام مدیر سایت',
+            ],
+        ],
     ];
 }
 
@@ -188,6 +202,8 @@ function classops_term7_syllabus_catalog(): array
         'sourceCourseTitle' => (string) ($partial['sourceCourseTitle'] ?? 'مبانی پروتز پارسیل نظری'),
         'sourceFile' => 'مبانی پروتز پارسیل نظری.pdf',
         'courseCoordinator' => (string) ($partial['courseCoordinator'] ?? ''),
+        // The syllabus ended before 2 Dey; the 9 Dey make-up must not revive that weekly slot.
+        'oneOffCancelledTheoryDates' => ['1405/10/02'],
         'sessions' => $partialSessions,
     ];
 
@@ -226,6 +242,24 @@ function classops_term7_syllabus_catalog(): array
         if (!is_array($catalog[$courseKey]['sessions'] ?? null)) continue;
         foreach ($occurrences as $occurrence) {
             if (!is_array($occurrence)) continue;
+            if (!empty($occurrence['makeupSession'])) {
+                $catalog[$courseKey]['sessions'][] = [
+                    'sessionKey' => (string) $occurrence['sessionKey'],
+                    'sessionNumbers' => [],
+                    'sessionLabel' => (string) $occurrence['sessionLabel'],
+                    'title' => (string) $occurrence['title'],
+                    'instructor' => (string) $occurrence['instructor'],
+                    'sessionMode' => 'in_person',
+                    'sessionModeLabel' => 'حضوری',
+                    'dates' => [(string) $occurrence['date']],
+                    'canonicalDates' => [(string) $occurrence['date']],
+                    'oneOffLocationUnconfirmed' => true,
+                    'rescheduleReason' => (string) $occurrence['reason'],
+                    'sessionOverrideKind' => 'one_off',
+                    'extraOccurrence' => true,
+                ];
+                continue;
+            }
             $matches = array_values(array_filter(
                 $catalog[$courseKey]['sessions'],
                 static fn(array $session): bool =>

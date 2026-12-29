@@ -285,11 +285,23 @@ $assert(
     'Asadian one-off does not leak to the prior Monday'
 );
 
+// Owner-announced partial make-up class: Wednesday 9 Dey, topic and venue not announced.
+$makeup = array_values(array_filter(
+    dent_term7_ordered_schedule_rows(dent_term7_resolve_jalali('1405/10/09', 3, [])),
+    static fn(array $row): bool => ($row['kind'] ?? '') === 'theory'
+));
+$assert(count($makeup) === 1 && ($makeup[0]['instructor'] ?? '') === 'دکتر حاجی محمودی'
+    && ($makeup[0]['start'] ?? '') === '07:00' && ($makeup[0]['end'] ?? '') === '08:00'
+    && ($makeup[0]['location'] ?? 'x') === ''
+    && str_contains((string) ($makeup[0]['title'] ?? ''), 'جلسه جبرانی: موضوع اعلام نشده'),
+    'Partial make-up class is listed once on 9 Dey');
+
 // Completed theory courses must not leak from the recurring weekly template.
 foreach ([
     ['endodontics-theory-1', '1405/09/02', 1, 'اندو نظری'],
     ['oral-health-theory-2', '1405/09/24', 2, 'سلامت دهان نظری'],
     ['partial-basics-theory', '1405/10/02', 3, 'مبانی پارسیل نظری'],
+    ['partial-basics-theory', '1405/10/16', 3, 'مبانی پارسیل نظری'],
     ['orthodontics-theory-1', '1405/10/13', 1, 'ارتودنسی نظری'],
 ] as [$slug, $date, $weekday, $title]) {
     $resolved = dent_term7_resolve_jalali($date, $weekday, []);
