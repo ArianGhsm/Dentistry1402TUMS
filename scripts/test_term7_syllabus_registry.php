@@ -80,7 +80,7 @@ $counts = [
     'oral-health-practical-2' => 8,
     'pathology-practical-1' => 12,
     'oral-health-theory-2' => 16,
-    'periodontology-theory-1' => 17,
+    'periodontology-theory-1' => 16,
     'ent' => 12,
     'partial-basics-theory' => 15,
 ];
@@ -823,13 +823,8 @@ $pathologyExamSession = array_values(array_filter(
     $catalog['pathology-practical-1']['sessions'] ?? [],
     static fn(array $s): bool => ($s['title'] ?? '') === 'امتحان'
 ))[0] ?? [];
-$perioBoardSession = array_values(array_filter(
-    $catalog['periodontology-theory-1']['sessions'] ?? [],
-    static fn(array $s): bool => ($s['title'] ?? '') === 'آزمون بورد'
-))[0] ?? [];
-syllabus_assert(classops_term7_syllabus_quiz_title('pathology-practical-1', $pathologyExamSession, '1405/08/12') === ''
-    && classops_term7_syllabus_quiz_title('periodontology-theory-1', $perioBoardSession, '1405/09/28') === '',
-    'Pathology final and Periodontology board exams are not labeled as quizzes');
+syllabus_assert(classops_term7_syllabus_quiz_title('pathology-practical-1', $pathologyExamSession, '1405/08/12') === '',
+    'Pathology final is not labeled as a quiz');
 $diagnosticDay = dent_term7_resolve_jalali('1405/08/11', 1, ['group10' => 1, 'group8' => 15]);
 $diagnosticQuizRows = array_values(array_filter(dent_term7_ordered_schedule_rows($diagnosticDay),
     static fn(array $row): bool => ($row['kind'] ?? '') === 'quiz'));
@@ -851,14 +846,16 @@ syllabus_assert(
     'Periodontology virtual row keeps the canonical 07:00-08:00 timetable clock'
 );
 
-$boardRows = classops_term7_syllabus_enrich_events([
-    syllabus_event('periodontology-theory-1', 'پریو نظری ۱'),
-], '1405/09/28');
+// The PDF row "آزمون بورد" on 28 Azar only marks the board-exam week: no class, no session.
+$perioSessions = $catalog['periodontology-theory-1']['sessions'] ?? [];
+$perioBooklet = $bookletByKey['periodontology-theory-1']['sessions'] ?? [];
 syllabus_assert(
-    count($boardRows) === 1
-        && ($boardRows[0]['sessionTitle'] ?? '') === 'آزمون بورد'
-        && ($boardRows[0]['instructor'] ?? 'x') === '',
-    'Missing instructor in source remains blank and is not replaced by course coordinator'
+    !in_array('آزمون بورد', array_column($perioSessions, 'title'), true)
+        && array_column($perioBooklet, 'sessionNumber') === range(1, 16)
+        && ($perioBooklet[15]['title'] ?? '') === 'اطلس بیماری‌های پریودنتال'
+        && classops_term7_syllabus_theory_occurrence_cancelled('periodontology-theory-1', '1405/09/28')
+        && classops_term7_syllabus_sessions_for_date(['sessions' => $perioSessions], '1405/09/28') === [],
+    'Board-exam week is not a Periodontology session and the atlas is session 16'
 );
 
 $healthPractical = $catalog['oral-health-practical-2']['sessions'][0] ?? [];

@@ -2321,7 +2321,8 @@ function classops_term7_syllabus_source_catalog(): array
     ]
   },
   "periodontology-theory-1": {
-    "version": "1405-1406-1.corrected.1",
+    "version": "1405-1406-1.corrected.2",
+    "oneOffCancelledTheoryDates": ["1405/09/28"],
     "eventSlugs": [
       "periodontology-theory-1"
     ],
@@ -2543,20 +2544,6 @@ function classops_term7_syllabus_source_catalog(): array
         "sessionNumber": 16,
         "sessionNumbers": [
           16
-        ],
-        "dates": [
-          "1405/09/28"
-        ],
-        "title": "آزمون بورد",
-        "instructor": "",
-        "references": [],
-        "sessionMode": "in_person",
-        "sourcePage": 1
-      },
-      {
-        "sessionNumber": 17,
-        "sessionNumbers": [
-          17
         ],
         "dates": [
           "1405/10/05"

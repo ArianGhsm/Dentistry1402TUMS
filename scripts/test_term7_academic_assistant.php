@@ -406,7 +406,9 @@ try {
     $board = dent_term7_resolve_jalali('1405/09/28', 6, ['group10' => 4, 'group8' => 12, 'restorativePmSubgroup' => 4]);
     term7_assert($board['practicalClosed'] && str_contains($board['practicalClosureReason'], 'بورد تخصصی')
         && $board['practicalMorning'] === [] && $board['practicalAfternoon'] === []
-        && $board['theory'] !== [], 'Board closure cancels practical only, including personal override');
+        && $board['theory'] === [], 'Board closure covers practical including personal override; Periodontology has no class that Saturday');
+    $boardSunday = dent_term7_resolve_jalali('1405/09/29', 0, ['group10' => 4, 'group8' => 12, 'restorativePmSubgroup' => 4]);
+    term7_assert($boardSunday['practicalClosed'] && $boardSunday['theory'] !== [], 'Board closure itself does not cancel theory classes');
     term7_assert(str_contains(dent_term7_summary_body($board), 'بورد تخصصی'), 'Board reason appears in canonical summary');
     $cleanMeta = notifications_clean_meta(['academicPracticalClosureReason' => $board['practicalClosureReason']]);
     term7_assert(($cleanMeta['academicPracticalClosureReason'] ?? '') === $board['practicalClosureReason'], 'Board closure reason survives notification normalization');
