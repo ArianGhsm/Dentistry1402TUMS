@@ -7,7 +7,7 @@ require_once __DIR__ . '/academic_term7_practical_calendar.php';
 
 // Owner-confirmed changes to individual theory occurrences are keyed by their
 // original syllabus date; the PDF-derived source date remains intact.
-const CLASSOPS_TERM7_SYLLABUS_VERSION = '1405-1406-1.corrected.23';
+const CLASSOPS_TERM7_SYLLABUS_VERSION = '1405-1406-1.corrected.24';
 
 function classops_term7_syllabus_theory_date_moves(): array
 {
