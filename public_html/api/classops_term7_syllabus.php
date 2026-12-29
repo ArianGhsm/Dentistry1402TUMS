@@ -122,6 +122,7 @@ function classops_term7_syllabus_extra_occurrences(): array
         ],
         // Owner-announced make-up class. Its topic is not known, so it maps to no
         // syllabus session and carries no session number (and no booklet button).
+        // Its clock is the course's Wednesday slot in the canonical timetable.
         'partial-basics-theory' => [
             [
                 'makeupSession' => true,
@@ -130,8 +131,6 @@ function classops_term7_syllabus_extra_occurrences(): array
                 'title' => 'موضوع اعلام نشده',
                 'instructor' => 'دکتر حاجی محمودی',
                 'date' => '1405/10/09',
-                'start' => '07:00',
-                'end' => '08:00',
                 'reason' => 'کلاس جبرانی مبانی پارسیل نظری با دکتر حاجی محمودی، چهارشنبه ۹ دی ساعت ۰۷:۰۰ تا ۰۸:۰۰، طبق اعلام مدیر سایت',
             ],
         ],
@@ -254,8 +253,6 @@ function classops_term7_syllabus_catalog(): array
                     'sessionModeLabel' => 'حضوری',
                     'dates' => [(string) $occurrence['date']],
                     'canonicalDates' => [(string) $occurrence['date']],
-                    'oneOffStart' => (string) $occurrence['start'],
-                    'oneOffEnd' => (string) $occurrence['end'],
                     'oneOffLocationUnconfirmed' => true,
                     'rescheduleReason' => (string) $occurrence['reason'],
                     'sessionOverrideKind' => 'one_off',
