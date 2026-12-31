@@ -8,7 +8,7 @@ function endo_assert(bool $ok, string $message): void {
 }
 $slug = 'endo-theory-1-final-sample';
 $course = dent_exams_catalog('shared')['courses'][$slug] ?? null;
-endo_assert(is_array($course) && count($course['exams']) === 3, 'catalog');
+endo_assert(is_array($course) && array_slice(array_column($course['exams'], 'slug'), 0, 4) === ['midterm-18', 'final-13', 'reconstructed-28', 'session-01-03'], 'catalog');
 $settings = dent_exams_course_default_setting('shared', $slug);
 endo_assert($settings['paymentMode'] === 'paid' && $settings['amount'] === 450000, 'entitlement');
 $unit = dent_dentistry_curriculum_find_unit_by_exam_course_slug($slug);

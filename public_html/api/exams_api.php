@@ -151,6 +151,20 @@ function dent_exams_api_apply_runtime_exam_override(
             );
         }
 
+        if (!is_array($runtimeExam) && function_exists('dent_exams_by_session_runtime_exam_payload')) {
+            $runtimeExam = dent_exams_by_session_runtime_exam_payload(
+                $catalogKey,
+                $courseSlug,
+                $examSlug,
+                static fn(string $sourceSlug): array => dent_exams_api_apply_runtime_exam_override(
+                    dent_exams_exam($catalogKey, $courseSlug, $sourceSlug) ?? [],
+                    $catalogKey,
+                    $courseSlug,
+                    true
+                )
+            );
+        }
+
         if (is_array($runtimeExam)) {
             $exam = array_replace($exam, $runtimeExam);
         }
