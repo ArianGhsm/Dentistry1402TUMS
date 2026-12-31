@@ -656,7 +656,7 @@ function dent_dentistry_curriculum_terms(): array
                     'key' => 'theory',
                     'title' => $titles['theory'],
                     'units' => [
-                        ['key' => 'perio-theory-1', 'title' => 'پریو نظری ۱'],
+                        ['key' => 'perio-theory-1', 'title' => 'پریو نظری ۱', 'examCourseSlugs' => ['perio-theory-1-final-sample']],
                         [
                             'key' => 'diagnostics-3',
                             'title' => 'تشخیصی ۳',

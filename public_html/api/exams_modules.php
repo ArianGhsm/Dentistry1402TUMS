@@ -36,6 +36,7 @@ function dent_exams_bootstrap_modules(): void
     dent_exams_require_optional_module('exams_orthodontics_midterm_sample_overrides.php');
     dent_exams_require_optional_module('exams_endo1_sample_overrides.php');
     dent_exams_require_optional_module('exams_ent_sample_overrides.php');
+    dent_exams_require_optional_module('exams_perio1_sample_overrides.php');
     dent_exams_require_optional_module('exams_gerontology_term6_overrides.php');
     dent_exams_require_optional_module('exams_gerontology_term6_final_sample_overrides.php');
     dent_exams_require_optional_module('exams_equipment_ergonomics_term6_final_sample_overrides.php');
@@ -72,6 +73,7 @@ function dent_exams_bootstrap_runtime_modules(): void
     dent_exams_require_optional_module('exams_orthodontics_midterm_sample_data.php');
     dent_exams_require_optional_module('exams_endo1_sample_data.php');
     dent_exams_require_optional_module('exams_ent_sample_data.php');
+    dent_exams_require_optional_module('exams_perio1_sample_data.php');
     dent_exams_require_optional_module('exams_term6_reference_overrides.php');
 }
 
@@ -93,6 +95,7 @@ function dent_exams_registered_catalog_override_callbacks(): array
         'dent_exams_apply_orthodontics_midterm_sample_catalog_overrides',
         'dent_exams_apply_endo1_sample_catalog_overrides',
         'dent_exams_apply_ent_sample_catalog_overrides',
+        'dent_exams_apply_perio1_sample_catalog_overrides',
         'dent_exams_apply_gerontology_term6_catalog_overrides',
         'dent_exams_apply_gerontology_term6_final_sample_catalog_overrides',
         'dent_exams_apply_equipment_ergonomics_term6_final_sample_catalog_overrides',

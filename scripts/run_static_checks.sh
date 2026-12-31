@@ -87,6 +87,8 @@ section "Exam content quality"
 "$PYTHON_BIN" scripts/build_ent_pardis_prediction_data.py --check || fail "build_ent_pardis_prediction_data.py --check"
 "$PYTHON_BIN" scripts/build_ent_class_group_data.py --check || fail "build_ent_class_group_data.py --check"
 "$PHP_BIN" scripts/test_ent_sample.php || fail "test_ent_sample.php"
+"$PYTHON_BIN" scripts/build_perio1_sample_data.py --check || fail "build_perio1_sample_data.py --check"
+"$PHP_BIN" scripts/test_perio1_sample.php || fail "test_perio1_sample.php"
 
 section "Exam catalog timeline and navigation consistency"
 "$PHP_BIN" scripts/check_exam_catalog_timeline.php || fail "check_exam_catalog_timeline.php"

@@ -9,7 +9,7 @@ function dent_exams_home_highlights_index(): array
 {
     return array (
   'schemaVersion' => 1,
-  'sourceSignature' => '37bc4e5851074113241daf2da52cc5be814ab774cb44d1ac66a68e99ccfa1c67',
+  'sourceSignature' => 'f4ab4e0241b8f05a96453b34ef621dbb807deafd03ae8217d5f3d8d9a68ba607',
   'defaultCatalogKey' => 'shared',
   'catalogByCohort' => 
   array (
@@ -26,6 +26,25 @@ function dent_exams_home_highlights_index(): array
       0 => 
       array (
         'catalogKey' => 'shared',
+        'slug' => 'perio-theory-1-final-sample',
+        'title' => 'نمونه‌سؤالات پایان‌ترم پریو نظری ۱',
+        'shortTitle' => 'نمونه‌سؤالات پریو نظری ۱',
+        'cardDescription' => '۱۶۴ سؤال از چهار آزمون قبلی پریو نظری ۱، با پاسخ تشریحی، تحلیل همهٔ گزینه‌ها و منبع جزوه. سؤال‌ها جلسه به جلسه هم جدا شده‌اند.',
+        'heroDescription' => 'چهار مجموعه برای آمادگی پایان‌ترم پریو نظری ۱: ۳۲ سؤال پایان‌ترم ۱۳۹۶، دو نمونه‌سؤال ۵۰ و ۴۵ سؤالی و ۳۷ سؤال میان‌ترم ۱۳۹۶. منبع جزوه و اختلاف با علامت فایل زیر هر سؤال آمده است. کلید رسمی استاد برای این سؤال‌ها در دسترس نبود و دو سؤال مبهم نمره ندارند. سؤال‌هایی که قطعی مربوط به یک جلسه‌اند، در انتهای فهرست جلسه به جلسه (۱ تا ۱۵) هم آمده‌اند.',
+        'addedAt' => '2026-12-31T12:30:00+03:30',
+        'path' => '/exams/perio-theory-1-final-sample/',
+        'stats' => 
+        array (
+          'examCount' => 19,
+        ),
+        'curriculum' => 
+        array (
+          'finalExam' => NULL,
+        ),
+      ),
+      1 => 
+      array (
+        'catalogKey' => 'shared',
         'slug' => 'ent-final-sample',
         'title' => 'نمونه‌سؤالات پایان‌ترم گوش و حلق و بینی',
         'shortTitle' => 'نمونه‌سؤالات گوش و حلق و بینی',
@@ -36,25 +55,6 @@ function dent_exams_home_highlights_index(): array
         'stats' => 
         array (
           'examCount' => 20,
-        ),
-        'curriculum' => 
-        array (
-          'finalExam' => NULL,
-        ),
-      ),
-      1 => 
-      array (
-        'catalogKey' => 'shared',
-        'slug' => 'endo-theory-1-final-sample',
-        'title' => 'نمونه‌سؤالات پایان‌ترم اندو نظری ۱',
-        'shortTitle' => 'نمونه‌سؤالات اندو نظری ۱',
-        'cardDescription' => '۳۱ سؤال چهارگزینه‌ای میان‌ترم و پایان‌ترم و ۲۸ شماره بازسازی احتمالی از پاسخنامه سال قبل؛ با پاسخ تشریحی و منابع.',
-        'heroDescription' => 'سه مجموعه برای آمادگی پایان‌ترم اندو نظری ۱: ۱۸ سؤال میان‌ترم، ۱۳ سؤال پایان‌ترم و ۲۸ شماره بازسازی احتمالی شامل ۵۶ صورت پیشنهادی. کلید علمی مستقل، اختلاف با اسکن، منابع و نکات آموزشی جداگانه مشخص شده‌اند. بازسازی‌ها و سؤال‌های مبهم نمره ندارند. سال دقیق آزمون‌ها در فایل‌ها مشخص نشده است.',
-        'addedAt' => '2026-12-07T22:55:00+03:30',
-        'path' => '/exams/endo-theory-1-final-sample/',
-        'stats' => 
-        array (
-          'examCount' => 3,
         ),
         'curriculum' => 
         array (
