@@ -50,6 +50,7 @@ function dent_exams_bootstrap_modules(): void
     dent_exams_require_optional_module('exams_restorative_theory1_final_practice_overrides.php');
     dent_exams_require_optional_module('exams_restorative_theory1_final_sample_overrides.php');
     dent_exams_require_optional_module('exams_surgery_practical1_exit_overrides.php');
+    dent_exams_require_optional_module('exams_by_session_overrides.php');
 }
 
 function dent_exams_bootstrap_runtime_modules(): void
@@ -75,6 +76,7 @@ function dent_exams_bootstrap_runtime_modules(): void
     dent_exams_require_optional_module('exams_ent_sample_data.php');
     dent_exams_require_optional_module('exams_perio1_sample_data.php');
     dent_exams_require_optional_module('exams_term6_reference_overrides.php');
+    dent_exams_require_optional_module('exams_by_session_overrides.php');
 }
 
 function dent_exams_registered_catalog_override_callbacks(): array
@@ -110,6 +112,8 @@ function dent_exams_registered_catalog_override_callbacks(): array
         'dent_exams_apply_restorative_theory1_final_sample_catalog_overrides',
         'dent_exams_apply_surgery_practical1_exit_catalog_overrides',
         'dent_exams_apply_radiology2_overrides',
+        // Last: adds session exams to the finished sample-question courses.
+        'dent_exams_apply_by_session_catalog_overrides',
     ];
 }
 

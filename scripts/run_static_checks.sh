@@ -89,6 +89,8 @@ section "Exam content quality"
 "$PHP_BIN" scripts/test_ent_sample.php || fail "test_ent_sample.php"
 "$PYTHON_BIN" scripts/build_perio1_sample_data.py --check || fail "build_perio1_sample_data.py --check"
 "$PHP_BIN" scripts/test_perio1_sample.php || fail "test_perio1_sample.php"
+"$PHP_BIN" scripts/build_exam_session_pages.php --check || fail "build_exam_session_pages.php --check"
+"$PHP_BIN" scripts/test_exams_by_session.php || fail "test_exams_by_session.php"
 
 section "Exam catalog timeline and navigation consistency"
 "$PHP_BIN" scripts/check_exam_catalog_timeline.php || fail "check_exam_catalog_timeline.php"

@@ -18,7 +18,7 @@ $settings = dent_exams_course_default_setting('shared', $slug);
 ortho_assert($settings['paymentMode'] === 'paid' && $settings['amount'] === 450000, 'Standard payment setting');
 $unit = dent_dentistry_curriculum_find_unit_by_exam_course_slug($slug);
 ortho_assert(($unit['key'] ?? '') === 'ortho-theory-1' && (int)($unit['termNumber'] ?? 0) === 7, 'Wrong unit');
-ortho_assert(count($course['exams']) === 2 && $course['exams'][0]['questionCount'] === 24, 'Wrong count');
+ortho_assert(($course['exams'][2]['slug'] ?? '') === 'session-01' && $course['exams'][0]['questionCount'] === 24, 'Wrong count');
 $exam = dent_exams_orthodontics_midterm_sample_runtime_exam_payload('shared', $slug, 'midterm-24');
 $questions = $exam['questions'] ?? [];
 ortho_assert(count($questions) === 24, 'API hydration failed');

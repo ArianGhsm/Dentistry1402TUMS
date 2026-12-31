@@ -35,7 +35,7 @@ foreach (['practice' => $practice, 'sample' => $sample] as $type => $course) {
 $exams = $practice['exams'] ?? [];
 diag3_assert(count($exams) === 15, 'practice session count');
 diag3_assert(array_sum(array_map(static fn(array $a):int => (int)($a['questionCount'] ?? 0), $exams)) === 550, 'practice question count');
-diag3_assert(count($sample['exams'] ?? []) === 1, 'sample must contain only one exam');
+diag3_assert(count(array_filter($sample['exams'] ?? [], static fn(array $row): bool => !str_starts_with((string) $row['slug'], 'session-'))) === 1, 'sample must contain only one source exam');
 $exam = $sample['exams'][0];
 diag3_assert(($exam['slug'] ?? '') === 'midterm-44', 'sample slug');
 diag3_assert(($exam['questionCount'] ?? 0) === 44, 'sample count');

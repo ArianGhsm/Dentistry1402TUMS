@@ -84,7 +84,11 @@ foreach ($expected as $slug) {
     nav_sync_assert(($course['defaultPaymentMode'] ?? '') === 'paid'
         && (int) ($course['defaultAmount'] ?? 0) === 450000,
         "paid course price changed: {$slug}");
-    $exams = is_array($course['exams'] ?? null) ? $course['exams'] : [];
+    // Session exams of the sample course repeat its own questions.
+    $exams = array_filter(
+        is_array($course['exams'] ?? null) ? $course['exams'] : [],
+        static fn(array $exam): bool => !str_starts_with((string) $exam['slug'], 'session-')
+    );
     $examCount += count($exams);
     foreach ($exams as $exam) {
         $questionCount += max(0, (int) ($exam['questionCount'] ?? 0));
