@@ -575,6 +575,16 @@ if ($action === 'me') {
     ]);
 }
 
+if ($action === 'avatar') {
+    $viewer = dent_require_user();
+    dent_release_session_lock();
+    $target = dent_get_user_record((string) ($_GET['user'] ?? ''));
+    if ($target === null || !dent_user_can_view_avatar($viewer, $target)) {
+        $target = null;
+    }
+    dent_stream_avatar($target);
+}
+
 if ($action === 'updateProfile') {
     if (dent_request_method() !== 'POST') {
         dent_error('متد به‌روزرسانی پروفایل نامعتبر است.', 405);

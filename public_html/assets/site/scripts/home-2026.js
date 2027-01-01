@@ -62,12 +62,37 @@
         return path + (path.indexOf("?") === -1 ? "?" : "&") + "cohort=" + encodeURIComponent(cohortKey);
     }
 
-    function getJson(url) {
-        return fetch(url, { credentials: "same-origin", headers: { Accept: "application/json" } }).then(function (response) {
+    /* A connection cut half way never ends by itself: give up after 15 seconds
+       and ask once more before telling the person. */
+    function getJsonOnce(url) {
+        var controller = typeof AbortController === "function" ? new AbortController() : null;
+        var timer = controller ? window.setTimeout(function () { controller.abort(); }, 15000) : 0;
+        var options = { credentials: "same-origin", headers: { Accept: "application/json" } };
+        if (controller) {
+            options.signal = controller.signal;
+        }
+        return fetch(url, options).then(function (response) {
             if (!response.ok) {
-                throw new Error("HTTP " + response.status);
+                var error = new Error("HTTP " + response.status);
+                error.status = response.status;
+                throw error;
             }
             return response.json();
+        }).then(function (payload) {
+            window.clearTimeout(timer);
+            return payload;
+        }, function (error) {
+            window.clearTimeout(timer);
+            throw error;
+        });
+    }
+
+    function getJson(url) {
+        return getJsonOnce(url).catch(function (error) {
+            if (error && error.status && error.status < 500) {
+                throw error;
+            }
+            return getJsonOnce(url);
         });
     }
 
