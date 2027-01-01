@@ -216,21 +216,26 @@ async function currentCanonicalRuntime(request, pathname) {
 }
 
 async function cacheFirstAsset(request) {
-  const cache = await caches.open(STATIC_CACHE);
-  const cached = await cache.match(request);
-  if (cached) {
-    return cached;
+  let cache = null;
+  try {
+    cache = await caches.open(STATIC_CACHE);
+    const cached = await cache.match(request);
+    if (cached) {
+      return cached;
+    }
+  } catch (_cacheReadError) {
+    // Without a usable cache the network still answers.
   }
 
-  try {
-    const response = await fetch(request);
-    if (response && response.ok) {
+  const response = await fetch(request);
+  if (cache && response && response.ok) {
+    try {
       await cache.put(request, response.clone());
+    } catch (_cacheWriteError) {
+      // A full device must not lose a file that has already arrived.
     }
-    return response;
-  } catch (error) {
-    throw error;
   }
+  return response;
 }
 
 async function trimPageCache(cache) {
