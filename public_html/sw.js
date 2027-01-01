@@ -15,6 +15,8 @@ const CANONICAL_RUNTIME_PATHS = [
   "/assets/site/styles/theme.css"
 ];
 
+const VERSIONED_SCRIPT_COPY = /^\/assets\/site\/scripts\/(?:[a-z-]+\.part\d+\.txt|exam-quiz\.min\.js)$/;
+
 const STATIC_ASSETS = [
   "/offline.html",
   "/manifest.webmanifest?v=" + APP_VERSION,
@@ -333,6 +335,16 @@ self.addEventListener("fetch", (event) => {
 
   if (url.origin === self.location.origin && CANONICAL_RUNTIME_PATHS.includes(url.pathname)) {
     event.respondWith(currentCanonicalRuntime(request, url.pathname));
+    return;
+  }
+
+  // Large scripts are fetched by load-parts.js and exam-bootstrap.js, so they have no
+  // destination. Their URLs carry a content version: a stored copy never goes stale.
+  if (url.origin === self.location.origin &&
+      VERSIONED_SCRIPT_COPY.test(url.pathname) &&
+      url.searchParams.has("v") &&
+      !request.headers.has("range")) {
+    event.respondWith(cacheFirstAsset(request));
     return;
   }
 
