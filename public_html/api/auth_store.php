@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/bootstrap.php';
+require_once __DIR__ . '/auth_avatar.php';
 
 function dent_owner_student_number(): string
 {
@@ -1841,7 +1842,7 @@ function dent_public_user(array $user): array
             'bio' => (string) (($user['profile']['bio'] ?? ($user['profile']['about'] ?? '')) ?: ''),
             'contactHandle' => (string) (($user['profile']['contactHandle'] ?? '') ?: ''),
             'focusArea' => (string) (($user['profile']['focusArea'] ?? '') ?: ''),
-            'avatarUrl' => (string) (($user['profile']['avatarUrl'] ?? '') ?: ''),
+            'avatarUrl' => dent_avatar_display_url($user),
         ],
         'phone' => [
             'hasNumber' => (string) ($user['phoneNumber'] ?? '') !== '',
@@ -2391,13 +2392,19 @@ function dent_update_profile(array $user, array $input): array
     $avatarSource = array_key_exists('avatarUrl', $input)
         ? (string) $input['avatarUrl']
         : (string) ($existingProfile['avatarUrl'] ?? '');
+    $avatarGiven = array_key_exists('avatarUrl', $input);
+    /* The form sends back the address it was given: the photo is unchanged. */
+    if ($avatarGiven && str_starts_with(trim($avatarSource), '/api/auth_api.php?action=avatar&')) {
+        $avatarSource = (string) ($existingProfile['avatarUrl'] ?? '');
+        $avatarGiven = false;
+    }
 
     $user['profile'] = [
         'about' => $about,
         'bio' => $about,
         'contactHandle' => dent_clean_text($input['contactHandle'] ?? ($existingProfile['contactHandle'] ?? ''), 80),
         'focusArea' => dent_clean_text($input['focusArea'] ?? ($existingProfile['focusArea'] ?? ''), 80),
-        'avatarUrl' => dent_clean_avatar_url($avatarSource, array_key_exists('avatarUrl', $input)),
+        'avatarUrl' => dent_clean_avatar_url($avatarSource, $avatarGiven),
     ];
 
     return dent_persist_user($user);

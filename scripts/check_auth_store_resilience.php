@@ -131,6 +131,38 @@ try {
         }
     }
 
+    /* The stored photo leaves the server by address, never inside an answer. */
+    $ownerPublic = dent_public_user($owner);
+    $avatarAddress = (string) $ownerPublic['profile']['avatarUrl'];
+    $student = $users['40211272004'];
+    $kept = dent_update_profile($owner, ['about' => 'x', 'avatarUrl' => $avatarAddress]);
+    $cleared = dent_update_profile($kept, ['avatarUrl' => '']);
+    $photo = imagecreatetruecolor(320, 320);
+    for ($x = 0; $x < 320; $x += 2) {
+        for ($y = 0; $y < 320; $y += 2) {
+            imagefilledrectangle($photo, $x, $y, $x + 1, $y + 1, random_int(0, 0xFFFFFF));
+        }
+    }
+    ob_start();
+    imagejpeg($photo, null, 90);
+    $large = 'data:image/jpeg;base64,' . base64_encode((string) ob_get_clean());
+    $small = dent_avatar_image($large);
+    $avatarAssertions = [
+        'address' => str_starts_with($avatarAddress, '/api/auth_api.php?action=avatar&user='),
+        'not inline' => !str_contains((string) json_encode($ownerPublic), 'base64'),
+        'kept on save' => $kept['profile']['avatarUrl'] === $fixtureAvatar,
+        'cleared' => $cleared['profile']['avatarUrl'] === '',
+        'large is made small' => strlen($large) > 40000 && $small !== null && strlen($small['binary']) <= 18432,
+        'own photo' => dent_user_can_view_avatar($student, $student),
+        'owner sees all' => dent_user_can_view_avatar($owner, $student),
+        'student sees no other' => !dent_user_can_view_avatar($student, $owner),
+    ];
+    foreach ($avatarAssertions as $name => $passed) {
+        if (!$passed) {
+            throw new RuntimeException('Avatar assertion failed: ' . $name);
+        }
+    }
+
     $brokenPrimary = '{"broken":';
     $brokenBackup = '{"schemaVersion":2,"users":false}';
     file_put_contents($primaryPath, $brokenPrimary, LOCK_EX);

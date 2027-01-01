@@ -3203,7 +3203,7 @@ function chat_public_user_payload(array $user): array
     $public = dent_public_user($user);
     $studentNumber = (string) ($public['studentNumber'] ?? '');
     $profile = is_array($public['profile'] ?? null) ? $public['profile'] : dent_default_profile();
-    $avatarUrl = chat_avatar_display_url((string) (($profile['avatarUrl'] ?? '') ?: ''), $studentNumber);
+    $avatarUrl = chat_avatar_display_url((string) (($user['profile']['avatarUrl'] ?? '') ?: ''), $studentNumber);
     $profile['avatarUrl'] = $avatarUrl;
 
     return [
@@ -4751,39 +4751,7 @@ function chat_forwarded_from_payload(?array $meta, array $store = [], ?array $vi
 
 function chat_stream_user_avatar(string $studentNumber): void
 {
-    $user = dent_get_user_record($studentNumber);
-    $raw = $user !== null ? (string) (($user['profile']['avatarUrl'] ?? '') ?: '') : '';
-
-    if (preg_match('/^data:(image\/(?:png|jpe?g|webp));base64,(.+)$/is', $raw, $matches) !== 1) {
-        http_response_code(404);
-        header('Cache-Control: private, max-age=60');
-        exit;
-    }
-
-    $mime = strtolower($matches[1]);
-    $payload = preg_replace('/\s+/', '', $matches[2]) ?? '';
-    $binary = $payload !== '' ? base64_decode($payload, true) : false;
-    if ($binary === false) {
-        http_response_code(404);
-        header('Cache-Control: private, max-age=60');
-        exit;
-    }
-
-    $etag = '"' . md5($binary) . '"';
-    $ifNoneMatch = trim((string) ($_SERVER['HTTP_IF_NONE_MATCH'] ?? ''));
-
-    http_response_code($ifNoneMatch === $etag ? 304 : 200);
-    header('Cache-Control: private, max-age=86400');
-    header('ETag: ' . $etag);
-
-    if ($ifNoneMatch === $etag) {
-        exit;
-    }
-
-    header('Content-Type: ' . $mime);
-    header('Content-Length: ' . (string) strlen($binary));
-    echo $binary;
-    exit;
+    dent_stream_avatar(dent_get_user_record($studentNumber));
 }
 
 function chat_normalize_message_for_client(array $message, ?array $store = null, ?array $viewer = null): array
