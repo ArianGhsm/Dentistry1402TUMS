@@ -27,8 +27,8 @@
     var DIGIT_LOCALIZATION_BUDGET_MS = 12;
     var persianDigits = ["۰", "۱", "۲", "۳", "۴", "۵", "۶", "۷", "۸", "۹"];
     var CRITICAL_ACCENT_FONTS = [
-        "/fonts/AbarHigh-Bold.woff2",
-        "/fonts/AbarHigh-ExtraBold.woff2"
+        "/fonts/AbarHigh-Bold-fa.woff2",
+        "/fonts/AbarHigh-ExtraBold-fa.woff2"
     ];
     var ANALYTICS_ENDPOINT = "/api/analytics_api.php";
     var ANALYTICS_VISITOR_STORAGE_KEY = "dent1402-analytics-visitor-id";

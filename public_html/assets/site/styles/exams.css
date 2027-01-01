@@ -1,6 +1,6 @@
 @font-face {
     font-family: "DentTimesClassic";
-    src: url("/fonts/TimesNewRoman-Regular.ttf") format("truetype");
+    src: url("/fonts/TimesNewRoman-Regular-latin.woff2") format("woff2");
     font-weight: 400;
     font-style: normal;
     font-display: swap;
@@ -8,7 +8,7 @@
 
 @font-face {
     font-family: "DentTimesClassic";
-    src: url("/fonts/TimesNewRoman-Bold.ttf") format("truetype");
+    src: url("/fonts/TimesNewRoman-Bold-latin.woff2") format("woff2");
     font-weight: 700;
     font-style: normal;
     font-display: swap;
@@ -16,7 +16,7 @@
 
 @font-face {
     font-family: "DentTimesClassic";
-    src: url("/fonts/TimesNewRoman-Italic.ttf") format("truetype");
+    src: url("/fonts/TimesNewRoman-Italic-latin.woff2") format("woff2");
     font-weight: 400;
     font-style: italic;
     font-display: swap;
@@ -24,7 +24,7 @@
 
 @font-face {
     font-family: "DentTimesClassic";
-    src: url("/fonts/TimesNewRoman-BoldItalic.ttf") format("truetype");
+    src: url("/fonts/TimesNewRoman-BoldItalic-latin.woff2") format("woff2");
     font-weight: 700;
     font-style: italic;
     font-display: swap;

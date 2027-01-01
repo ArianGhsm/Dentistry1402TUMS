@@ -5,7 +5,7 @@
     var body = document.body;
     var courseSlug = body && body.dataset ? String(body.dataset.examsCourse || "").trim() : "";
     var examSlug = body && body.dataset ? String(body.dataset.examsExam || "").trim() : "";
-    // Set by scripts/build_exam_quiz_min.cjs from the content of exam-quiz.js.
+    // Set by scripts/build_browser_parts.cjs from the content of exam-quiz.js.
     var QUIZ_RUNTIME_VERSION = "9bf0a07f74d6576f";
     var QUIZ_RUNTIME_URL = "/assets/site/scripts/exam-quiz.min.js?v=" + QUIZ_RUNTIME_VERSION;
     var QUIZ_RUNTIME_WHOLE_TIMEOUT_MS = 10000;
