@@ -1459,47 +1459,6 @@ class BookletDeliveryTests(unittest.TestCase):
                     77, "doc-3", now_epoch=1005, window_seconds=60,
                     max_requests=2, cooldown_seconds=3,
                 ), "rate-limited")
-                state.replace_protected_media_message(SOURCE_CHAT_ID, 41, [{
-                    "contentKind": "booklet", "courseCode": "ENT", "courseName": "ENT",
-                    "courseTag": "ent", "term": 7, "sessionNo": 4,
-                    "telegramMethod": "sendDocument", "fileId": "source",
-                    "fileUniqueId": "atomic-document", "fileName": "source.pdf",
-                    "mimeType": "application/pdf", "caption": "test",
-                }])
-                source_id = int(state.protected_media_for(
-                    course_code="ENT", term=7, session_no=4, content_kind="booklet"
-                )[0]["id"])
-                issuance = state.create_booklet_issuance(
-                    issuance_id="iss_atomiccompletion001", user_id=77, source_id=source_id,
-                    document_id="tgdoc_atomic", trace_code="TRC-ABCDE-FGHIJ",
-                    fingerprint_hash="a" * 64, watermark_version="recipient-pdf-v2",
-                    source_hash="b" * 64,
-                )
-                self.assertTrue(state.mark_booklet_issuance_processing(issuance["issuanceId"]))
-                state.complete_booklet_issuance(
-                    issuance["issuanceId"], telegram_file_id="atomic-file",
-                    telegram_file_unique_id="atomic-unique",
-                )
-                self.assertEqual(state.sent_booklet_issuance(
-                    77, source_id, "tgdoc_atomic", "recipient-pdf-v2"
-                )["telegramFileId"], "atomic-file")
-                self.assertEqual(state.personalized_media_file(77, source_id), "atomic-file")
-                stale = state.create_booklet_issuance(
-                    issuance_id="iss_staleprocessing001", user_id=78, source_id=source_id,
-                    document_id="tgdoc_stale", trace_code="TRC-KLMNO-PQRST",
-                    fingerprint_hash="c" * 64, watermark_version="recipient-pdf-v2",
-                    source_hash="d" * 64,
-                )
-                self.assertTrue(state.mark_booklet_issuance_processing(stale["issuanceId"]))
-                state.connection.execute(
-                    "UPDATE booklet_issuances SET updated_at='2000-01-01 00:00:00' WHERE issuance_id=?",
-                    (stale["issuanceId"],),
-                )
-                state.connection.commit()
-                self.assertEqual(state.recover_stale_booklet_issuances(60), 1)
-                self.assertEqual(state.booklet_issuance_for_source_hash(
-                    78, source_id, "tgdoc_stale", "d" * 64, "recipient-pdf-v2"
-                )["status"], "failed")
             finally:
                 state.close()
 

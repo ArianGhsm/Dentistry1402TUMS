@@ -16,7 +16,7 @@ Dentistry1402TUMS ecosystem. It coordinates:
 - authorized Telegram accounts used for project operations;
 - a Telegram bot;
 - a Bale bot;
-- protected Telegram booklet issuance and forensic attribution;
+- protected Telegram booklet delivery;
 - deployment, monitoring, backups, and incident recovery.
 
 The goal is coordination through shared rules and shared business logic. It is
@@ -34,7 +34,7 @@ is limited to:
 - Bale bot integration;
 - explicitly authorized Telegram-account/channel operations for note writing
   and references;
-- protected booklet ingestion, recipient fingerprinting, delivery and forensic analysis;
+- protected booklet ingestion and delivery;
 - versioned API/authentication contracts required to connect these services to
   the website.
 
@@ -111,7 +111,7 @@ The initial release uses one server:
 systemd on the Iran VPS
    |-- Xray Telegram egress proxy (loopback only)
    |-- Telegram bot polling worker
-   |     +-- one-at-a-time PDF recipient fingerprinting queue
+   |     +-- bounded booklet delivery queue
    |-- Bale bot polling worker
    +-- deployment notifier and retry timer
 
@@ -632,12 +632,12 @@ Public educational resources and private protected notes are different data
 classes:
 
 - public resources may be published to the existing download host;
-- private originals and unwatermarked assets may not be placed in any public
+- private originals may not be placed in any public
   download-host directory;
 - moving a file to another host does not make it private unless that host has
   verified private storage and authenticated delivery.
 
-## 8. Protected booklet delivery and attribution
+## 8. Protected booklet delivery
 
 The former website Reader is retired. The only protected booklet product path is
 the existing Telegram `جزوات` workflow defined by
@@ -662,55 +662,9 @@ stay unchanged unless an owner policy explicitly protects them. The check is
 repeated before enqueue, dequeue, cached resend, non-PDF send and final PDF
 upload. Legacy orders never become entitlements and migration grants nobody.
 
-PDF delivery uses `recipient-pdf-v9` while the detector preserves
-`recipient-pdf-v1` through `recipient-pdf-v8` compatibility. The signed website service returns the
-fully authenticated user's canonical full name, national code and verified
-mobile. A random issuance ID and server-only HMAC key derive a non-guessable
-fingerprint, trace code, layout seed and opaque issuance-only token. Raw identity
-is absent from every hidden payload. Full canonical name, national code and
-mobile remain visibly burned into page pixels as a deliberate deterrent. A
-page-aware HMAC layout places 3–5 full B Nazanin Bold identity/trace blocks and
-1–2 compact trace blocks on cover, text, image and sparse pages. Candidate
-scoring avoids headings and paragraph starts, prefers true whitespace, and
-penalizes the central 50% ROI of each source image. An image-heavy page puts at
-most one smaller, faint compact trace at a figure edge/corner rather than its
-center. Two independent
-secret constellations carry a page-specific opaque 40-bit token with
-repetition-3 error correction. The final edition has exactly one raster image
-and one content stream per page, with no live text, annotations, attachments,
-original stream, Form/XObject watermark or detachable security tail.
-
-The normal path renders one page at a time with PyMuPDF, writes four-page
-batches and uses qpdf to merge and validate them. pikepdf is a development merge
-fallback only when qpdf is unavailable. Delivery does not use OCR, AI, GPU,
-Ghostscript or ImageMagick. Adaptive DPI/quality and a 49 MiB output ceiling keep
-long documents within Telegram's limit. A bounded queue accepts bursts while the
-current production profile runs one watermark job on its 2-vCPU host. A
-constrained 1 GB benchmark proved that 20 simultaneous requests are accepted
-without processing 20 PDFs in parallel; 10/50/150-page mixed fixtures measured
-about 107/107/102 MiB peak RSS after batching. Concurrency is configuration-driven and
-may be raised only after another constrained benchmark. Every job uses an isolated private temporary directory deleted in
-all exit paths, plus safe age-based orphan cleanup. The first successful upload
-atomically stores Telegram's per-user `file_id`; later sends reuse it without
-another download, watermark or upload, but only after the same fresh term
-authorization succeeds.
-
-SQLite keeps issuance ID, user ID, document ID, trace code, fingerprint hash,
-watermark version, source hash, issued time and Telegram IDs. These attribution
-records survive source-catalog cleanup. The server-only fingerprint key and the
-SQLite state are covered by the normal DPAPI-encrypted laptop backup. Source and
-personalized PDF bytes are transient on the VPS; the management channel remains
-the source-file authority.
-
-The owner-only `dent_bot.forensic_detector` is separate from delivery. It checks
-visible OCR trace, opaque metadata and both raster constellations independently
-and returns recovered symbols, ECC state,
-confidence, successful/failed channels and evidence. A weak
-match is never reported as a definitive attribution. Screenshot, scan and photographed-page analysis may run in an
-optional OpenCV environment off production and align against the original page
-with deskew, perspective and crop normalization. Embedding and detection are
-selected by `watermark_version`, allowing future print/scan or collusion channels
-without breaking old issuances.
+PDFs are the original Telegram files, sent by `file_id`. Watermarking, recipient
+fingerprinting and the forensic detector were removed for good by the owner and
+must not come back. The management channel remains the source-file authority.
 
 ## 9. Storage rules
 
@@ -751,7 +705,6 @@ Required backup content:
 Excluded or optional content:
 
 - rendered page cache;
-- personalized watermark cache;
 - temporary files;
 - rebuildable dependencies and logs outside the incident-retention policy.
 
@@ -802,8 +755,7 @@ Before application deployment:
 - add swap suitable for failure tolerance, not as a substitute for RAM;
 - run workers with memory/CPU limits and lower scheduling priority;
 - configure TLS renewal and health checks;
-- prevent logs from containing credentials, cookies, tokens, private paths, or
-  personal watermark text.
+- prevent logs from containing credentials, cookies, tokens, or private paths.
 
 ## 12. Deployment and migration rules
 
@@ -963,6 +915,6 @@ The central implementation is `deploy_notifier/` and its contract is
    real restore at least monthly.
 6. Deploy the existing website to staging without DNS cutover.
 7. Add shared bot integration boundaries and minimal webhook health tests.
-8. Protected booklet discovery, secure-raster personalization, forensic attribution and cached Telegram delivery are active in Dent1402Bot and covered by restore-verified laptop snapshots.
+8. Protected booklet discovery, and delivery of the original Telegram files are active in Dent1402Bot and covered by restore-verified laptop snapshots.
 9. Continue real owner/mobile delivery checks and measured queue acceptance before expanding permissions.
 10. Perform every production cutover with a fresh backup and rollback evidence.

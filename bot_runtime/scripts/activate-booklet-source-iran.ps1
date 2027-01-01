@@ -68,43 +68,8 @@ runuser -u dentbot -- bash -c '
       --mime-type application/pdf
   fi
   /opt/integrated-dent/telegram-venv/bin/python -m dent_bot.booklet_source_admin hydrate-existing --message-id 4
-  /opt/integrated-dent/telegram-venv/bin/python - <<'PY'
-import json
-from dent_bot.config import load_settings
-from dent_bot.site_api import SiteApiClient, SiteApiError
-
-settings = load_settings()
-client = SiteApiClient(
-    settings.site_api_url,
-    settings.site_service_secret,
-    platform="telegram",
-    timeout=settings.site_timeout_seconds,
-    relay_secret=settings.site_relay_secret,
-)
-try:
-    result = client.booklet_watermark_identity(settings.owner_id)
-except SiteApiError as error:
-    print(json.dumps({"identityReady": False, "status": error.status, "code": error.code}, separators=(",", ":")))
-    raise
-identity = dict(result.get("identity") or {})
-print(json.dumps({
-    "identityReady": all(bool(identity.get(field)) for field in ("fullName", "nationalCode", "phoneNumber")),
-    "fullNamePresent": bool(identity.get("fullName")),
-    "nationalCodePresent": bool(identity.get("nationalCode")),
-    "phonePresent": bool(identity.get("phoneNumber")),
-}, separators=(",", ":")))
-PY
-  issuance_before="$(sqlite3 /var/lib/integrated-dent/dent-bot/state.sqlite3 "SELECT COUNT(*) FROM booklet_issuances WHERE user_id=$DENT_BOT_OWNER_TELEGRAM_ID AND watermark_version=char(114,101,99,105,112,105,101,110,116,45,112,100,102,45,118,57) AND status=char(115,101,110,116) AND length(telegram_file_id)>0;")"
   /opt/integrated-dent/telegram-venv/bin/python -m dent_bot.booklet_source_admin send-owner-test
-  issuance_after_first="$(sqlite3 /var/lib/integrated-dent/dent-bot/state.sqlite3 "SELECT COUNT(*) FROM booklet_issuances WHERE user_id=$DENT_BOT_OWNER_TELEGRAM_ID AND watermark_version=char(114,101,99,105,112,105,101,110,116,45,112,100,102,45,118,57) AND status=char(115,101,110,116) AND length(telegram_file_id)>0;")"
-  test "$issuance_after_first" -ge 1
-  test "$issuance_after_first" -le "$((issuance_before + 1))"
-  sleep 4
-  /opt/integrated-dent/telegram-venv/bin/python -m dent_bot.booklet_source_admin send-owner-test
-  issuance_after_second="$(sqlite3 /var/lib/integrated-dent/dent-bot/state.sqlite3 "SELECT COUNT(*) FROM booklet_issuances WHERE user_id=$DENT_BOT_OWNER_TELEGRAM_ID AND watermark_version=char(114,101,99,105,112,105,101,110,116,45,112,100,102,45,118,57) AND status=char(115,101,110,116) AND length(telegram_file_id)>0;")"
-  test "$issuance_after_second" = "$issuance_after_first"
-  test -z "$(find /var/lib/integrated-dent/dent-bot/tmp/booklets -mindepth 1 -maxdepth 1 -print -quit)"
-  echo BOOKLET_CACHE_REUSE_OK
+  echo BOOKLET_OWNER_SEND_OK
 '
 echo BOOKLET_SOURCE_ACTIVATION_OK
 echo ACTIVE_RELEASE="$(basename "$current")"

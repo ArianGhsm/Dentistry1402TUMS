@@ -85,8 +85,8 @@ class TelegramEgressStaticTests(unittest.TestCase):
         self.assertIn("if ! test -s /var/lib/integrated-dent/dent-bot/state.sqlite3; then", deploy)
         self.assertIn("if ! test -s /etc/integrated-dent/dent-bot.env; then", deploy)
         self.assertIn("DENT_BOT_REQUIRED_CHANNEL_USERNAME=Dent1402Booklets", deploy)
-        self.assertIn("requirements-bot-pdf.txt", deploy)
-        self.assertIn("DENT_BOT_BOOKLET_FINGERPRINT_KEY", deploy)
+        self.assertNotIn("requirements-bot-pdf.txt", deploy)
+        self.assertNotIn("DENT_BOT_BOOKLET_FINGERPRINT_KEY=%s", deploy)
         self.assertIn("/opt/integrated-dent/telegram-venv/bin/python", deploy)
 
     def test_runtime_check_rejects_a_stale_process_and_probes_real_owner_start(self) -> None:
