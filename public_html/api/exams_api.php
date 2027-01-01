@@ -6,7 +6,6 @@ require_once __DIR__ . '/dentistry_curriculum.php';
 require_once __DIR__ . '/exams_store.php';
 require_once __DIR__ . '/payments_store.php';
 require_once __DIR__ . '/exams_modules.php';
-require_once __DIR__ . '/exams_pieces.php';
 
 dent_exams_use_catalog_index(true);
 
