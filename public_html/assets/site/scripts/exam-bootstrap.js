@@ -5,29 +5,12 @@
     var body = document.body;
     var courseSlug = body && body.dataset ? String(body.dataset.examsCourse || "").trim() : "";
     var examSlug = body && body.dataset ? String(body.dataset.examsExam || "").trim() : "";
-    var assetVersionQuery = (function () {
-        var src = "";
-        var currentScript = document.currentScript;
-        if (currentScript && typeof currentScript.src === "string" && currentScript.src) {
-            src = currentScript.src;
-        }
-        if (!src) {
-            var bootstrapScripts = document.querySelectorAll('script[src*="/assets/site/scripts/exam-bootstrap.js"]');
-            if (bootstrapScripts.length > 0) {
-                src = bootstrapScripts[bootstrapScripts.length - 1].src || "";
-            }
-        }
-        if (!src) {
-            return "";
-        }
-        try {
-            var url = new URL(src, window.location.href);
-            var version = String(url.searchParams.get("v") || "").trim();
-            return version ? "?v=" + encodeURIComponent(version) : "";
-        } catch (_error) {
-            return "";
-        }
-    }());
+    // Set by scripts/build_exam_quiz_min.cjs from the content of exam-quiz.js.
+    var QUIZ_RUNTIME_VERSION = "9bf0a07f74d6576f";
+    var QUIZ_RUNTIME_URL = "/assets/site/scripts/exam-quiz.min.js?v=" + QUIZ_RUNTIME_VERSION;
+    var QUIZ_RUNTIME_WHOLE_TIMEOUT_MS = 10000;
+    var QUIZ_RUNTIME_PIECE_TIMEOUT_MS = 12000;
+    var QUIZ_RUNTIME_PIECE_BYTES = 12288;
     if (!appRoot || !courseSlug || !examSlug) {
         return;
     }
@@ -35,7 +18,7 @@
     var params = new URLSearchParams(window.location.search);
     var started = false;
     var authRechecked = false;
-    var quizRuntimeWarmed = false;
+    var quizRuntimePromise = null;
 
     appRoot.addEventListener("click", function (event) {
         var target = event.target && event.target.closest
@@ -167,25 +150,112 @@
         node.textContent = JSON.stringify(exam || {});
         document.body.appendChild(node);
 
-        var script = document.createElement("script");
-        script.src = "/assets/site/scripts/exam-quiz.js" + assetVersionQuery;
-        script.onerror = function () {
-            script.remove();
+        loadQuizRuntime().then(function (source) {
+            var script = document.createElement("script");
+            script.textContent = source + "\n//# sourceURL=exam-quiz.min.js";
+            document.body.appendChild(script);
+        }).catch(function () {
+            quizRuntimePromise = null;
             renderFailure("صفحه آزمون کامل بارگذاری نشد. اتصال اینترنت خود را بررسی کنید و دوباره تلاش کنید.");
-        };
-        document.body.appendChild(script);
+        });
     }
 
-    function warmQuizRuntime() {
-        if (quizRuntimeWarmed) {
-            return;
+    // The network in front of the server can silently drop a connection after a few
+    // dozen kilobytes. The runtime is asked for once as a whole; when that stalls it is
+    // fetched in small pieces, each of which fits in its own short connection.
+    function loadQuizRuntime() {
+        if (!quizRuntimePromise) {
+            quizRuntimePromise = fetchText(QUIZ_RUNTIME_URL, {}, QUIZ_RUNTIME_WHOLE_TIMEOUT_MS)
+                .catch(fetchQuizRuntimeInPieces);
+            quizRuntimePromise.catch(function () {});
         }
-        quizRuntimeWarmed = true;
-        var preload = document.createElement("link");
-        preload.rel = "preload";
-        preload.as = "script";
-        preload.href = "/assets/site/scripts/exam-quiz.js" + assetVersionQuery;
-        document.head.appendChild(preload);
+        return quizRuntimePromise;
+    }
+
+    // The timer covers the whole body, not only the response headers.
+    function fetchText(url, options, timeoutMs) {
+        return fetchBuffer(url, options, timeoutMs).then(function (result) {
+            return new TextDecoder("utf-8").decode(result.buffer);
+        });
+    }
+
+    function fetchBuffer(url, options, timeoutMs) {
+        var controller = typeof AbortController === "function" ? new AbortController() : null;
+        var timer = 0;
+        var timeout = new Promise(function (_resolve, reject) {
+            timer = window.setTimeout(function () {
+                reject(new Error("timeout"));
+                if (controller) {
+                    controller.abort();
+                }
+            }, timeoutMs);
+        });
+        var load = fetch(url, Object.assign({ credentials: "same-origin" }, options,
+            controller ? { signal: controller.signal } : {})).then(function (response) {
+            if (!response.ok) {
+                throw new Error("HTTP " + response.status);
+            }
+            return response.arrayBuffer().then(function (buffer) {
+                return { status: response.status, range: response.headers.get("Content-Range") || "", buffer: buffer };
+            });
+        });
+        return Promise.race([load, timeout]).finally(function () {
+            window.clearTimeout(timer);
+        });
+    }
+
+    function fetchPiece(index, attemptsLeft) {
+        var start = index * QUIZ_RUNTIME_PIECE_BYTES;
+        return fetchBuffer(QUIZ_RUNTIME_URL, {
+            cache: "no-store",
+            headers: { Range: "bytes=" + start + "-" + (start + QUIZ_RUNTIME_PIECE_BYTES - 1) }
+        }, QUIZ_RUNTIME_PIECE_TIMEOUT_MS).catch(function (error) {
+            if (attemptsLeft > 0) {
+                return fetchPiece(index, attemptsLeft - 1);
+            }
+            throw error;
+        });
+    }
+
+    function fetchQuizRuntimeInPieces() {
+        return fetchPiece(0, 2).then(function (first) {
+            if (first.status !== 206) {
+                return [first.buffer];
+            }
+            var total = Number((first.range.match(/\/(\d+)$/) || [])[1]);
+            if (!total) {
+                throw new Error("unknown runtime size");
+            }
+            var pieces = [first.buffer];
+            var next = 1;
+            var count = Math.ceil(total / QUIZ_RUNTIME_PIECE_BYTES);
+            function worker() {
+                if (next >= count) {
+                    return Promise.resolve();
+                }
+                var index = next++;
+                return fetchPiece(index, 2).then(function (piece) {
+                    pieces[index] = piece.buffer;
+                    return worker();
+                });
+            }
+            return Promise.all([worker(), worker(), worker()]).then(function () {
+                var size = pieces.reduce(function (sum, piece) { return sum + piece.byteLength; }, 0);
+                if (size !== total) {
+                    throw new Error("incomplete runtime");
+                }
+                return pieces;
+            });
+        }).then(function (pieces) {
+            var size = pieces.reduce(function (sum, piece) { return sum + piece.byteLength; }, 0);
+            var joined = new Uint8Array(size);
+            var offset = 0;
+            pieces.forEach(function (piece) {
+                joined.set(new Uint8Array(piece), offset);
+                offset += piece.byteLength;
+            });
+            return new TextDecoder("utf-8").decode(joined);
+        });
     }
 
     function fetchWithTimeout(url, options, timeoutMs) {
@@ -260,7 +330,7 @@
 
     function boot() {
         renderLoading();
-        warmQuizRuntime();
+        loadQuizRuntime();
         // The exam endpoint performs the canonical session/permission check on
         // its own. Starting it immediately avoids a full auth-request waterfall;
         // a genuine or transient 401 is still verified through Dent1402Auth.
