@@ -17,7 +17,7 @@ def test_account_utility_module_is_loaded_before_account_shell():
     utils_pos = html.index("account-utils.js?v=20260916-p4-notifications1")
     analytics_pos = html.index("account-owner-analytics.js?v=20260916-p4-notifications1")
     notifications_pos = html.index("account-notifications.js?v=20261112-botonly1")
-    account_pos = html.index("account.js?v=20261227-account1")
+    account_pos = html.index('load-parts.js?v=20270101-parts1" data-name="account"')
     assert utils_pos < analytics_pos < notifications_pos < account_pos
 
 def test_pure_utilities_live_only_in_dedicated_module():
