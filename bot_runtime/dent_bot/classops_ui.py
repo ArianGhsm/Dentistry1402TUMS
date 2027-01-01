@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import html
+import time
 from copy import deepcopy
 from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -13,19 +14,13 @@ from .classops_owner_workflows import (
     handle_dialog_message,
     owner_action_screen,
 )
-from .classops_shell import (
-    hamiad_overview_screen,
-    hamiad_courses_screen,
-    hamiad_course_screen,
-    hamiad_tasks_screen,
-    hamiad_assignment_screen,
-    service_status_screen,
-)
+from .classops_shell import service_status_screen
 from .final_exam_schedule import exam_schedule_parts, final_exam_schedule_screen
 from .persian_datetime import PERSIAN_WEEKDAYS, format_jalali_datetime, gregorian_to_jalali, to_persian_digits
 from .site_api import SiteApiError
+from .hamiad_center import open_hamiad
 from .hamiad_login import start_hamiad_login
-from .ui import Screen, button, keyboard, native_rich_text
+from .ui import Screen, button, format_rials, keyboard, native_rich_text
 
 if TYPE_CHECKING:
     from .app import DentBotApp
@@ -36,15 +31,19 @@ _DAILY_PAGE_SIZE = 8
 _WEEKLY_DAY_PREVIEW = 3
 _MONTH_DAY_PREVIEW = 4
 
+_FILTER_PAGE_ITEMS = 15
+# The first letters of "exams" and "events" are the same.
+_FILTER_BACK_TOKENS = {"exams": "e", "events": "v", "tasks": "t"}
+
 ITEM_META: dict[str, tuple[str, str]] = {
     "exam": ("📝", "امتحان"), "event": ("📌", "رویداد"), "class_change": ("⚠️", "تغییر مهم"),
-    "task": ("✅", "کار"), "deadline": ("⏰", "ددلاین"), "requirement": ("📎", "الزام"),
+    "task": ("✅", "کار"), "deadline": ("⏰", "مهلت"), "requirement": ("📎", "الزام"),
     "practical": ("🦷", "کارآموزی"), "theory": ("📚", "جلسه آموزشی"),
     "critical_notice": ("⚠️", "اطلاعیه مهم"), "announcement": ("🔔", "اطلاعیه"),
     "service_reminder": ("🔔", "یادآوری"),
 }
 FILTER_TYPES = {"exams": {"exam"}, "events": {"event", "class_change", "announcement", "critical_notice"}, "tasks": {"task", "deadline", "requirement"}}
-FILTER_TITLES = {"exams": "📝 امتحان‌ها", "events": "📌 رویدادها و تغییرات", "tasks": "✅ کارها و ددلاین‌ها"}
+FILTER_TITLES = {"exams": "📝 امتحان‌ها", "events": "📌 رویدادها و تغییرات", "tasks": "✅ کارها و مهلت‌ها"}
 
 STATUS_META = {
     "completed": ("✅", "انجام‌شده"), "cancelled": ("❌", "لغوشده"), "canceled": ("❌", "لغوشده"),
@@ -320,7 +319,7 @@ def _rich_day_table(day: dict[str, Any], *, limit: int | None = None) -> str:
     parts.append("</table>")
     omitted = len(items) - len(visible)
     if omitted > 0:
-        parts.append(f"<footer>{to_persian_digits(omitted)} مورد دیگر در نمای روزانه قابل مشاهده است.</footer>")
+        parts.append(f"<footer>{to_persian_digits(omitted)} مورد دیگر در برنامهٔ همان روز هست.</footer>")
     return "".join(parts)
 
 
@@ -328,7 +327,7 @@ def classops_home_screen(items: list[dict[str, Any]], academic: dict[str, Any] |
     active = [item for item in items if str(item.get("status") or "") not in {"completed", "cancelled", "canceled", "archived"}]
     exams = sum(1 for item in active if str(item.get("type") or "") == "exam")
     tasks = sum(1 for item in active if str(item.get("type") or "") in FILTER_TYPES["tasks"])
-    summary = f"موارد باز: <b>{to_persian_digits(len(active))}</b> · امتحان: <b>{to_persian_digits(exams)}</b> · کار/ددلاین: <b>{to_persian_digits(tasks)}</b>"
+    summary = f"موارد باز: <b>{to_persian_digits(len(active))}</b> · امتحان: <b>{to_persian_digits(exams)}</b> · کار/مهلت: <b>{to_persian_digits(tasks)}</b>"
     if isinstance(academic, dict) and academic.get("eligible"):
         term = dict(academic.get("academicTerm") or {})
         schedule = dict(academic.get("scheduleContext") or {})
@@ -341,14 +340,14 @@ def classops_home_screen(items: list[dict[str, Any]], academic: dict[str, Any] |
         context = " · ".join(bit for bit in context_bits if bit)
         if context: summary += f"\n{html.escape(context)}"
     return Screen(
-        "<b><u>🗂 امور کلاس</u></b>\n\n" + summary + "\n\n<blockquote>برنامه، امتحان و ددلاین مستقیماً از منبع اصلی همین حساب خوانده می‌شود.</blockquote>",
+        "<b><u>🗂 امور کلاس</u></b>\n\n" + summary,
         keyboard(
             [button("📅 امروز", action="c3:d:today", style="primary"), button("🗓 هفته من", action="c3:w:0")],
             [button("📆 ماه پیش رو", action="c3:m:0")],
             *([[button("📝 برنامه امتحانات", action="c3:final-exams")]] if isinstance(academic, dict) and academic.get("eligible") else []),
             [button("📝 امتحان‌ها", action="c3:l:exams"), button("📌 رویدادها", action="c3:l:events")],
-            [button("✅ کارها و ددلاین‌ها", action="c3:l:tasks")],
-            [button("👥 گروه‌بندی من", action="c3:g"), button("🔔 اعلان‌های امور کلاس", action="c3:n")],
+            [button("✅ کارها و مهلت‌ها", action="c3:l:tasks")],
+            [button("👥 گروه‌بندی من", action="c3:g"), button("🔔 اعلان‌های کلاس", action="c3:n")],
             [button("🏠 خانه", action="home")],
         ),
     )
@@ -458,10 +457,10 @@ def weekly_screen(days: list[dict[str, Any]], week_offset: int, *, owner: bool =
             if mode_label:
                 suffix += f" · {html.escape(mode_label)}"
             if _presentation(item) is not None:
-                suffix += " · 🎤 ارائه دارید"
+                suffix += " · 🎤 ارائه داری"
             fallback.append(f"<code>{html.escape(_row_time(item))}</code>  {icon} <b>{_display_title(item, 90)}</b>{suffix}")
         if len(items) > _WEEKLY_DAY_PREVIEW:
-            fallback.append(f"+{to_persian_digits(len(items) - _WEEKLY_DAY_PREVIEW)} مورد دیگر؛ جزئیات در نمای روزانه")
+            fallback.append(f"+{to_persian_digits(len(items) - _WEEKLY_DAY_PREVIEW)} مورد دیگر؛ دکمهٔ همان روز را بزن")
         local = str(day.get("localDate") or "")
         drill_action = f"c3:o:d:{local}" if owner else f"c3:d:{local}"
         rows.append([button(f"{day_title} · {to_persian_digits(len(items))} مورد", action=drill_action)])
@@ -504,7 +503,7 @@ def month_screen(days: list[dict[str, Any]], page: int, *, owner: bool = False) 
                 if mode_label:
                     suffix += f" · {html.escape(mode_label)}"
                 if _presentation(item) is not None:
-                    suffix += " · 🎤 ارائه دارید"
+                    suffix += " · 🎤 ارائه داری"
                 fallback.append(f"   <code>{html.escape(_row_time(item))}</code> {icon} {_display_title(item, 76)}{suffix}")
             if len(items) > 4: fallback.append(f"   +{to_persian_digits(len(items) - 4)} مورد دیگر")
             rich.append(f"<h3>{html.escape(day_title)} · {to_persian_digits(len(items))} مورد</h3>" + notice)
@@ -524,38 +523,79 @@ def month_screen(days: list[dict[str, Any]], page: int, *, owner: bool = False) 
     return Screen(native_rich_text("\n".join(fallback), "".join(rich)), keyboard(*rows))
 
 
+def _item_day_and_time(item: dict[str, Any]) -> tuple[str, str]:
+    """(sortable moment, what to show) for timed and all-day items alike."""
+    timing = dict(item.get("timing") or {})
+    for key in ("dueAt", "startsAt", "endsAt"):
+        raw = str(timing.get(key) or item.get(key) or "").strip()
+        shown = format_jalali_datetime(raw) if raw else ""
+        if shown:
+            return raw, shown
+    for key in ("localDate", "date", "startDate", "dueDate"):
+        raw = str(timing.get(key) or item.get(key) or "").strip()[:10]
+        parsed, weekday, jalali = _date_parts(raw)
+        if parsed is not None:
+            return raw, f"{weekday} {jalali}"
+    return "", ""
+
+
 def filtered_screen(items: list[dict[str, Any]], mode: str, *, owner: bool = False) -> Screen:
     allowed = FILTER_TYPES.get(mode, set())
-    filtered = [dict(item) for item in items if str(item.get("type") or "") in allowed]
-    filtered.sort(key=lambda item: str(dict(item.get("timing") or {}).get("dueAt") or dict(item.get("timing") or {}).get("startsAt") or "9999"))
+    today = datetime.now(_TEHRAN).date().isoformat()
+    upcoming: list[tuple[str, str, dict[str, Any]]] = []
+    past: list[tuple[str, str, dict[str, Any]]] = []
+    for item in items:
+        if str(item.get("type") or "") not in allowed:
+            continue
+        if not owner and str(item.get("status") or "") in {"cancelled", "canceled", "archived"}:
+            continue
+        moment, when = _item_day_and_time(item)
+        (past if moment and moment[:10] < today else upcoming).append((moment or "9999", when, dict(item)))
+    # What is still ahead comes first; the latest past items only fill the page.
+    upcoming.sort(key=lambda entry: entry[0])
+    past.sort(key=lambda entry: entry[0], reverse=True)
+    shown = (upcoming + past)[:_FILTER_PAGE_ITEMS]
+    hidden = len(upcoming) + len(past) - len(shown)
     title = FILTER_TITLES.get(mode, "🗂 موارد")
     fallback = [f"<b><u>{title}</u></b>", ""]
     rich = [f"<h2>{title}</h2>"]
     rows: list[list[dict[str, Any]]] = []
-    if filtered:
-        rich.append("<table bordered striped compact><tr><th>نوع</th><th>مورد</th><th>زمان</th><th>وضعیت</th></tr>")
-        for item in filtered[:15]:
-            icon, label = _meta(item); marker, state = _status(item)
-            timing = dict(item.get("timing") or {})
-            when = format_jalali_datetime(timing.get("dueAt") or timing.get("startsAt")) or "—"
+    if shown:
+        rich.append("<table bordered striped compact><tr><th>مورد</th><th>زمان</th><th>وضعیت</th></tr>")
+        for moment, when, item in shown:
+            icon, label = _meta(item)
+            marker, state = _status(item)
+            if moment[:10] < today and str(item.get("status") or "") in {"", "active", "scheduled", "planned", "unknown"}:
+                marker, state = "⚪️", "گذشته"
+            when = when or "زمان اعلام نشده"
             fallback.append(f"{icon} <b>{_esc(item.get('title') or label, 110)}</b>\n   <code>{html.escape(_plain(when, 80))}</code> · {marker} {html.escape(state)}")
-            rich.append(f"<tr><td>{icon} {_esc(label, 40)}</td><td><b>{_esc(item.get('title') or label, 100)}</b></td><td>{_esc(when, 80)}</td><td>{marker} {_esc(state, 60)}</td></tr>")
+            rich.append(f"<tr><td>{icon} <b>{_esc(item.get('title') or label, 100)}</b></td><td>{_esc(when, 80)}</td><td>{marker} {_esc(state, 60)}</td></tr>")
             ref = str(item.get("id") or item.get("ref") or "")
             if ref.startswith("cop_"):
-                back = "o" + mode[0] if owner else mode[0]
-                rows.append([button(_plain(item.get("title") or label, 30), action=f"c3:i:{ref}:{back}")])
+                token = _FILTER_BACK_TOKENS[mode]
+                rows.append([button(_plain(item.get("title") or label, 30), action=f"c3:i:{ref}:{'o' + token if owner else token}")])
         rich.append("</table>")
+        if hidden > 0:
+            note = f"{to_persian_digits(hidden)} مورد قدیمی‌تر یا دورتر در «ماه پیش رو» و سایت هست."
+            fallback.extend(("", note))
+            rich.append(f"<footer>{note}</footer>")
     else:
-        fallback.append("موردی در این بخش ثبت نشده است.")
-        rich.append("<blockquote>موردی در این بخش ثبت نشده است.</blockquote>")
+        fallback.append("فعلاً چیزی در این بخش نیست.")
+        rich.append("<blockquote>فعلاً چیزی در این بخش نیست.</blockquote>")
     rows.append([button("↩️ مدیریت امور کلاس" if owner else "↩️ امور کلاس", action="c3:owner" if owner else "class-operations"), button("🏠 خانه", action="home")])
     return Screen(native_rich_text("\n".join(fallback), "".join(rich)), keyboard(*rows))
 
 
-def grouping_screen(payload: dict[str, Any]) -> Screen:
+def subscription_price_text(monthly_price_rials: int) -> str:
+    if monthly_price_rials <= 0:
+        return "ماهانه، با پرداخت"
+    return f"{format_rials(monthly_price_rials)} در ماه"
+
+
+def grouping_screen(payload: dict[str, Any], *, monthly_price_rials: int = 0) -> Screen:
     if not payload.get("eligible"):
         return Screen(
-            "<b><u>👥 گروه‌بندی من</u></b>\n\n<blockquote>برای این حساب گروه‌بندی رسمی ثبت نشده یا این ورودی مشمول برنامه ترم ۷ نیست.</blockquote>",
+            "<b><u>👥 گروه‌بندی من</u></b>\n\nگروهی برای این حساب ثبت نشده است.",
             keyboard([button("↩️ امور کلاس", action="class-operations"), button("🏠 خانه", action="home")]),
         )
     groups = dict(payload.get("groups") or {})
@@ -623,9 +663,9 @@ def grouping_screen(payload: dict[str, Any]) -> Screen:
         rich.append("<blockquote>" + "<br>".join(html.escape(line) for line in role_lines) + "</blockquote>")
 
     subscription_text = (
-        "رایگان · فعال‌سازی خودکار ماهانه"
+        "رایگان · هر ماه خودکار فعال می‌شود"
         if booklet.get("freeSubscriptionEligible") is True
-        else "۱۵۰٬۰۰۰ تومان در ماه"
+        else subscription_price_text(monthly_price_rials)
     )
     fallback.extend(("", f"<code>اشتراک جزوات</code>  <b>{subscription_text}</b>"))
     rich.append(f"<p><b>اشتراک جزوات:</b> {subscription_text}</p>")
@@ -681,8 +721,8 @@ def student_notifications_screen(response: dict[str, Any]) -> Screen:
             rich.append(f"<tr><td><b>{_esc(title, 110)}</b></td><td>{_esc(when, 80)}</td><td>{marker} {state}</td></tr>")
         rich.append("</table>")
     else:
-        fallback.append("اعلان فعالی از امور کلاس برای این حساب وجود ندارد.")
-        rich.append("<blockquote>اعلان فعالی از امور کلاس برای این حساب وجود ندارد.</blockquote>")
+        fallback.append("فعلاً اعلانی از امور کلاس نداری.")
+        rich.append("<blockquote>فعلاً اعلانی از امور کلاس نداری.</blockquote>")
     return Screen(native_rich_text("\n".join(fallback), "".join(rich)), keyboard([button("↻ تازه‌سازی", action="c3:n", style="primary")], [button("↩️ امور کلاس", action="class-operations"), button("🏠 خانه", action="home")]))
 
 
@@ -698,7 +738,7 @@ def owner_notification_status_screen(payload: dict[str, Any], ack_payload: dict[
     notices = [item for item in dict(ack_payload or {}).get("notices", []) if isinstance(item, dict)]
     if notices:
         fallback.extend(("", "<b>✅ تأیید اطلاعیه‌های مهم</b>"))
-        rich.append("<table bordered striped compact><caption>تأیید اطلاعیه‌های مهم</caption><tr><th>آیتم</th><th>تأیید</th><th>در انتظار</th></tr>")
+        rich.append("<table bordered striped compact><caption>تأیید اطلاعیه‌های مهم</caption><tr><th>مورد</th><th>تأیید</th><th>در انتظار</th></tr>")
         for notice in notices[:10]:
             title = _plain(notice.get("title") or "اطلاعیه مهم", 90)
             acked = to_persian_digits(notice.get("acked") or 0); pending = to_persian_digits(notice.get("pending") or 0)
@@ -706,14 +746,14 @@ def owner_notification_status_screen(payload: dict[str, Any], ack_payload: dict[
             rich.append(f"<tr><td><b>{html.escape(title)}</b></td><td>✅ {acked}</td><td>🟡 {pending}</td></tr>")
         rich.append("</table>")
     if deliveries:
-        rich.append("<table bordered striped compact><tr><th>آیتم</th><th>زمان</th><th>مسیر</th><th>وضعیت</th></tr>")
+        rich.append("<table bordered striped compact><tr><th>مورد</th><th>زمان</th><th>مسیر</th><th>وضعیت</th></tr>")
         for entry in deliveries[:15]:
             state_key = str(entry.get("status") or "unknown")
             marker, state = STATUS_META.get(state_key, STATUS_META["unknown"])
             platform = {"telegram": "تلگرام", "bale": "بله"}.get(str(entry.get("platform") or ""), "نامشخص")
             when = format_jalali_datetime(entry.get("scheduledAt")) or "—"
             destination = _destination_label(entry.get("destination"))
-            title = _plain(entry.get("itemTitle") or "آیتم امور کلاس", 90)
+            title = _plain(entry.get("itemTitle") or "مورد امور کلاس", 90)
             fallback.append(f"{marker} <b>{html.escape(title)}</b>\n   <code>{html.escape(_plain(when, 80))}</code> · {platform} · {html.escape(destination)} · {state}")
             rich.append(f"<tr><td><b>{html.escape(title)}</b></td><td>{_esc(when, 80)}</td><td>{platform} · {html.escape(destination)}</td><td>{marker} {state}</td></tr>")
         rich.append("</table>")
@@ -726,15 +766,15 @@ def owner_notification_status_screen(payload: dict[str, Any], ack_payload: dict[
 def owner_home_screen() -> Screen:
     return Screen(
         "<b><u>🗂 مدیریت امور کلاس</u></b>\n\n"
-        "<blockquote>نمای عملیاتی امور کلاس؛ تغییرات فقط پس از همان پیش‌نمایش و تأیید نهایی فعلی اجرا می‌شوند.</blockquote>",
+        "<blockquote>قبل از ثبت هر تغییر، پیش‌نمایش می‌بینی و تأیید می‌کنی.</blockquote>",
         keyboard(
             [button("📅 امروز", action="c3:o:d:today", style="primary"), button("🗓 هفته جاری", action="c3:o:w:0")],
             [button("📆 ماه پیش رو", action="c3:o:m:0"), button("🔔 وضعیت اعلان‌ها", action="c3:o:n")],
             [button("📝 امتحان‌ها", action="c3:o:l:exams"), button("📌 رویدادها", action="c3:o:l:events")],
-            [button("✅ کارها و ددلاین‌ها", action="c3:o:l:tasks")],
+            [button("✅ کارها و مهلت‌ها", action="c3:o:l:tasks")],
             [button("👥 مرور گروه‌بندی", action="t7")],
             [button("➕ امتحان", action="c3:o:add:exam"), button("➕ رویداد", action="c3:o:add:event")],
-            [button("➕ کار", action="c3:o:add:task"), button("➕ ددلاین", action="c3:o:add:deadline")],
+            [button("➕ کار", action="c3:o:add:task"), button("➕ مهلت", action="c3:o:add:deadline")],
             [button("➕ الزام", action="c3:o:add:requirement")],
             [button("↩️ مدیریت ربات", action="admin"), button("🏠 خانه", action="home")],
         ),
@@ -757,6 +797,8 @@ def _back_action(token: str) -> tuple[str, str]:
         return f"{prefix}:{local}:0", "↩️ همان روز"
     mapping = {"e": ("c3:l:exams", "↩️ امتحان‌ها"), "v": ("c3:l:events", "↩️ رویدادها"), "t": ("c3:l:tasks", "↩️ کارها")}
     if token in mapping: return mapping[token]
+    owner_mapping = {"oe": ("c3:o:l:exams", "↩️ امتحان‌ها"), "ov": ("c3:o:l:events", "↩️ رویدادها"), "ot": ("c3:o:l:tasks", "↩️ کارها")}
+    if token in owner_mapping: return owner_mapping[token]
     if token.startswith("o"): return "c3:owner", "↩️ مدیریت امور کلاس"
     return "class-operations", "↩️ امور کلاس"
 
@@ -803,15 +845,65 @@ def _week_start(week_offset: int) -> date:
     return today - timedelta(days=days_since_saturday) + timedelta(days=7 * week_offset)
 
 
+# Same screen, same student, a few seconds apart: answer from memory. Anything the
+# owner changes in this bot empties it at once.
+_VIEW_SECONDS = 30.0
+_ACADEMIC_SECONDS = 300.0
+_VIEW_OUTAGE_SECONDS = 600.0
+
+
+def _remembered(app: DentBotApp, key: tuple, seconds: float, load) -> Any:
+    views = getattr(app, "_class_views", None)
+    if not isinstance(views, dict):
+        views = {}
+        app._class_views = views
+    now = time.monotonic()
+    entry = views.get(key)
+    if entry is not None and now - entry[0] < seconds:
+        return deepcopy(entry[1])
+    try:
+        value = load()
+    except SiteApiError as error:
+        unreachable = error.status == 0 or error.status >= 500
+        if entry is not None and unreachable and now - entry[0] < _VIEW_OUTAGE_SECONDS:
+            return deepcopy(entry[1])
+        raise
+    if len(views) >= 1000:
+        views.clear()
+    views[key] = (now, value)
+    return deepcopy(value)
+
+
+def forget_class_views(app: DentBotApp) -> None:
+    views = getattr(app, "_class_views", None)
+    if isinstance(views, dict):
+        views.clear()
+
+
+def academic_self(app: DentBotApp, user_id: int) -> dict[str, Any]:
+    return _remembered(
+        app, ("academic", user_id), _ACADEMIC_SECONDS,
+        lambda: app.site_api.request("academicTerm7Self", user_id),
+    )
+
+
 def _timeline(app: DentBotApp, user_id: int, *, start_date: str = "", days: int = 1) -> list[dict[str, Any]]:
     fields: dict[str, Any] = {"days": days}
     if start_date: fields["startDate"] = start_date
-    response = app.site_api.request("classopsTimelineV3", user_id, **fields)
+    # "today" without a date must not survive midnight.
+    today = datetime.now(_TEHRAN).date().isoformat()
+    response = _remembered(
+        app, ("timeline", user_id, start_date or today, days), _VIEW_SECONDS,
+        lambda: app.site_api.request("classopsTimelineV3", user_id, **fields),
+    )
     return [day for day in response.get("days", []) if isinstance(day, dict)]
 
 
 def _list_items(app: DentBotApp, user_id: int) -> list[dict[str, Any]]:
-    response = app.site_api.request("classopsList", user_id, limit=50)
+    response = _remembered(
+        app, ("list", user_id), _VIEW_SECONDS,
+        lambda: app.site_api.request("classopsList", user_id, limit=50),
+    )
     return [item for item in dict(response.get("data") or {}).get("items", []) if isinstance(item, dict)]
 
 
@@ -820,12 +912,14 @@ def _show(app: DentBotApp, chat_id: int, callback: dict[str, Any], screen: Scree
 
 
 def _owner_allowed(app: DentBotApp, user_id: int) -> bool:
+    """Raises SiteApiError when the website could not confirm the role."""
     if user_id != int(getattr(app, "owner_id", -1)):
         return False
-    try:
-        return str(app.site_api.request("classopsCapabilities", user_id).get("role") or "") == "owner"
-    except SiteApiError:
-        return False
+    capabilities = _remembered(
+        app, ("capabilities", user_id), _ACADEMIC_SECONDS,
+        lambda: app.site_api.request("classopsCapabilities", user_id),
+    )
+    return str(capabilities.get("role") or "") == "owner"
 
 
 def _parse_daily_target(raw: str) -> tuple[str, int]:
@@ -848,11 +942,28 @@ def _daily_from_action(app: DentBotApp, user_id: int, target: str) -> dict[str, 
     return days[0] if days else {"localDate": start_date or datetime.now(_TEHRAN).date().isoformat(), "items": []}
 
 
-def _error_screen(owner: bool = False) -> Screen:
-    return Screen(
-        "<b>⚠️ امور کلاس</b>\n\nاین نما فعلاً قابل دریافت نیست؛ داده‌ای تغییر نکرد.",
-        keyboard([button("↩️ مدیریت امور کلاس" if owner else "↩️ امور کلاس", action="c3:owner" if owner else "class-operations"), button("🏠 خانه", action="home")]),
+def _error_screen(owner: bool = False, *, retry: str = "") -> Screen:
+    rows = []
+    # Retrying repeats the button itself, so only for views that change nothing.
+    if retry and len(retry) <= 60 and not retry.startswith(("c3:o:add", "c3:o:edit", "c3:o:confirm")):
+        rows.append([button("🔄 تلاش دوباره", action=retry, style="primary")])
+    rows.append([
+        button("↩️ مدیریت امور کلاس" if owner else "↩️ امور کلاس", action="c3:owner" if owner else "class-operations"),
+        button("🏠 خانه", action="home"),
+    ])
+    text = (
+        "ارتباط با سایت برقرار نشد؛ چند لحظه بعد دوباره امتحان کن."
+        if retry else "این دکمه قدیمی است؛ از منوی امور کلاس دوباره وارد شو."
     )
+    return Screen(f"<b>⚠️ امور کلاس</b>\n\n{text}", keyboard(*rows))
+
+
+def monthly_price_rials(app: "DentBotApp") -> int:
+    """The price the owner set in the bot, never a number written in a text."""
+    try:
+        return int(dict(app.state.term_access_policy(7) or {}).get("monthlyPriceRials") or 0)
+    except (AttributeError, TypeError, ValueError):
+        return 0
 
 
 def _legacy_classops_action(data: str) -> str:
@@ -904,6 +1015,8 @@ def handle_classops_ui_callback(
     """Handle the current ClassOps callback surface without replacing DentBotApp methods."""
     chat_id, user_id, raw_data = _context(callback)
     data = _legacy_classops_action(raw_data)
+    if data in {"navid", "navid-check"} and user_id == int(getattr(app, "owner_id", -1)):
+        data = "hamiad-center"  # Buttons of older messages.
     handled = (
         data in {"class-operations", "class-operations:owner", "system-status", "hamiad-center", "navid-center"}
         or data.startswith(("c3:", "hamiad:"))
@@ -937,36 +1050,12 @@ def handle_classops_ui_callback(
         if data == "hamiad:login":
             start_hamiad_login(app, chat_id)
             return True
-        try:
-            parts = data.split(":")
-            if len(parts) == 3 and parts[1] == "course" and parts[2].isdigit():
-                result = app.site_api.request("hamiadCourseV1", user_id, courseId=int(parts[2]))
-                screen = hamiad_course_screen(dict(result.get("detail") or {}))
-            elif len(parts) == 4 and parts[1] == "assignment" and parts[2].isdigit() and parts[3].isdigit():
-                result = app.site_api.request(
-                    "hamiadAssignmentV1", user_id, courseId=int(parts[2]), activityId=int(parts[3])
-                )
-                screen = hamiad_assignment_screen(dict(result.get("assignment") or {}))
-            else:
-                response = app.site_api.request("hamiadDashboardV1", user_id)
-                dashboard = dict(response.get("dashboard") or {})
-                if len(parts) == 3 and parts[1] == "courses" and parts[2].isdigit():
-                    screen = hamiad_courses_screen(dashboard, page=int(parts[2]))
-                elif len(parts) == 3 and parts[1] == "tasks" and parts[2].isdigit():
-                    screen = hamiad_tasks_screen(dashboard, page=int(parts[2]))
-                else:
-                    screen = hamiad_overview_screen(dashboard, site_url=app.site_url)
-        except (SiteApiError, ValueError) as error:
-            screen = Screen(
-                "<b>🎓 مرکز همیاد</b>\n\n"
-                "<blockquote>⚠️ " + html.escape(str(error)[:190]) + "</blockquote>",
-                keyboard(
-                    [button("↻ تلاش مجدد", action="hamiad-center"),
-                     button("🌐 اتصال حساب", url=app.site_url.rstrip("/") + "/hamiad/")],
-                    [button("🏠 خانه", action="home")],
-                ),
-            )
-        _show(app, chat_id, callback, screen)
+        open_hamiad(
+            app, data,
+            show=lambda screen: _show(app, chat_id, callback, screen),
+            is_current=lambda: interaction_version is None
+            or app._interaction_is_current(user_id, interaction_version),
+        )
         return True
 
     if data == "system-status":
@@ -994,14 +1083,21 @@ def handle_classops_ui_callback(
     if data.startswith("c3:i:cop_"):
         parts = data.split(":", 3)
         owner_detail_route = len(parts) == 4 and parts[3].startswith("o")
-    if (owner_route or owner_detail_route) and not _owner_allowed(app, user_id):
-        return False
+    if owner_route or owner_detail_route:
+        try:
+            allowed = _owner_allowed(app, user_id)
+        except SiteApiError:
+            acknowledge()
+            _show(app, chat_id, callback, _error_screen(True, retry=data))
+            return True
+        if not allowed:
+            return False
 
     acknowledge()
     try:
         if data == "class-operations":
             items = _list_items(app, user_id)
-            academic = app.site_api.request("academicTerm7Self", user_id)
+            academic = academic_self(app, user_id)
             _show(app, chat_id, callback, classops_home_screen(items, academic))
             return True
         if data in {"class-operations:owner", "c3:owner"}:
@@ -1049,7 +1145,9 @@ def handle_classops_ui_callback(
             _show(app, chat_id, callback, final_exam_schedule_screen(payload))
             return True
         if data == "c3:g":
-            _show(app, chat_id, callback, grouping_screen(app.site_api.request("academicTerm7Self", user_id)))
+            _show(app, chat_id, callback, grouping_screen(
+                academic_self(app, user_id), monthly_price_rials=monthly_price_rials(app),
+            ))
             return True
         if data == "c3:n":
             _show(app, chat_id, callback, student_notifications_screen(app.site_api.notifications(user_id, limit=30)))
@@ -1073,9 +1171,12 @@ def handle_classops_ui_callback(
                 screen = decorate_owner_detail(screen, item, actions)
             _show(app, chat_id, callback, detail_with_back(screen, back))
             return True
-    except (SiteApiError, ValueError):
-        _show(app, chat_id, callback, _error_screen(owner_route))
+    except SiteApiError:
+        _show(app, chat_id, callback, _error_screen(owner_route, retry=data))
         return True
+    except ValueError:
+        pass
+    # A button from an old message that no longer leads anywhere.
     _show(app, chat_id, callback, _error_screen(owner_route))
     return True
 
@@ -1090,7 +1191,8 @@ def decorate_classops_dynamic_screen(
     if name not in {"account", "check-link", "link-required"} or app.site_api is None:
         return screen
     try:
-        account = app.site_api.account(user_id)
+        # The account screen itself has just read a live copy.
+        account = app._account_snapshot(user_id)
     except SiteApiError:
         return screen
     linked_user = (
@@ -1101,7 +1203,7 @@ def decorate_classops_dynamic_screen(
     if not linked_user or str(linked_user.get("cohortKey") or "") != "dentistry-1402":
         return screen
     try:
-        academic_context = app.site_api.request("academicTerm7Self", user_id)
+        academic_context = academic_self(app, user_id)
     except SiteApiError:
         academic_context = None
     return account_screen_with_academic_context(screen, linked_user, academic_context)
@@ -1116,7 +1218,11 @@ def handle_classops_ui_message(app: "DentBotApp", message: dict[str, Any]) -> bo
         user_id = 0
     if user_id:
         dialog = app.state.dialog(user_id)
-        if dialog is not None and dialog_kind_supported(dialog.get("kind")):
+        if (
+            dialog is not None
+            and dialog_kind_supported(dialog.get("kind"))
+            and not str(message.get("text") or "").startswith("/")
+        ):
             if handle_dialog_message(app, message, dialog, owner_home_screen):
                 return True
 
@@ -1134,7 +1240,7 @@ def handle_classops_ui_message(app: "DentBotApp", message: dict[str, Any]) -> bo
         app.api.send(chat_id, blocked.text, blocked.keyboard)
         return True
     try:
-        academic = app.site_api.request("academicTerm7Self", user_id)
+        academic = academic_self(app, user_id)
         screen = classops_home_screen(_list_items(app, user_id), academic)
     except SiteApiError:
         screen = _error_screen(False)

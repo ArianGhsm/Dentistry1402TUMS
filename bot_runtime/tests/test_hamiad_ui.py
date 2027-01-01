@@ -16,7 +16,7 @@ def test_legacy_navid_callback_has_safe_hamiad_destination():
                for row in screen.keyboard["inline_keyboard"] for item in row)
 
 def test_home_and_owner_navigation_use_hamiad():
-    for screen in (canonical_home_screen(is_owner=False), owner_management_screen()):
+    for screen in (canonical_home_screen(is_owner=True), owner_management_screen()):
         labels = [item["text"] for row in screen.keyboard["inline_keyboard"] for item in row]
         assert any("همیاد" in label for label in labels)
         assert not any("مرکز نوید" in label for label in labels)

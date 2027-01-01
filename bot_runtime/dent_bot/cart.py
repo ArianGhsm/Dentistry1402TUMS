@@ -9,6 +9,7 @@ from .payments import normalize_student_number
 
 
 CART_MAX_ITEMS = 20
+CHECKOUT_FAILED_TEXT = "ساخت سفارش کامل نشد؛ چند لحظه بعد دوباره تلاش کن."
 CHECKOUT_MAX_ITEMS = 50
 AI_BULK_DISCOUNT_RULES = ((16, 30), (11, 20))
 CART_ITEM_KINDS = {"offer", "ai_booklet", "term_subscription"}

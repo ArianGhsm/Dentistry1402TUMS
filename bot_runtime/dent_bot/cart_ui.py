@@ -44,7 +44,7 @@ def cart_screen(payload: dict, *, notice: str = "") -> Screen:
             "\n".join(lines),
             keyboard(
                 [button("🛍 مشاهده محصولات", action="payments")],
-                [button("🏠 منوی اصلی", action="home")],
+                [button("🏠 خانه", action="home")],
             ),
         )
 
@@ -164,7 +164,7 @@ def cart_discount_prompt_screen(*, current_code: str = "") -> Screen:
     ]
     if current:
         lines.extend(("", f"کد فعلی: <code>{html.escape(current)}</code>"))
-    lines.extend(("", "<blockquote>مبلغ نهایی بعد از اعتبارسنجی دوبارهٔ کد محاسبه می‌شود.</blockquote>"))
+    lines.extend(("", "<blockquote>مبلغ نهایی بعد از بررسی کد نشان داده می‌شود.</blockquote>"))
     rows: list[list[dict]] = []
     if current:
         rows.append([button("حذف کد فعلی", action="cart-discount-remove")])
@@ -204,7 +204,7 @@ def discount_codes_screen(items: list[dict]) -> Screen:
         rows.append(
             [
                 button(
-                    "غیرفعال‌کردن" if item.get("configuredActive") else "فعال‌کردن",
+                    f"{'غیرفعال‌کردن' if item.get('configuredActive') else 'فعال‌کردن'} {str(item.get('code') or '')}",
                     action=f"discount-toggle:{str(item.get('code') or '')}",
                 )
             ]
@@ -246,7 +246,7 @@ def discount_created_screen(item: dict) -> Screen:
     return Screen(
         "<b>✅ کد تخفیف ساخته شد</b>\n\n"
         f"<code>{code}</code>\n\n"
-        "<blockquote>کد از همین لحظه در checkout سبد قابل اعتبارسنجی است.</blockquote>",
+        "<blockquote>از همین الان در سبد خرید قابل استفاده است.</blockquote>",
         keyboard(
             [button("🏷 همه کدها", action="discount-codes", style="primary")],
             [button("🏠 خانه", action="home")],
@@ -265,21 +265,20 @@ def cart_delivery_screen(payload: dict) -> Screen:
     lines = [
         "<b><u>📥 دریافت فایل‌های خرید</u></b>",
         "",
-        f"🟢 وارد صف ارسال: <b>{to_persian_digits(queued)}</b>",
+        f"🟢 در حال ارسال: <b>{to_persian_digits(queued)}</b>",
     ]
     if duplicate:
-        lines.append(f"🟡 از قبل در صف: <b>{to_persian_digits(duplicate)}</b>")
+        lines.append(f"🟡 از قبل در راه: <b>{to_persian_digits(duplicate)}</b>")
     if complete:
-        lines.append(f"✅ بدون فایل جداگانه: <b>{to_persian_digits(complete)}</b>")
+        lines.append(f"✅ فعال شد (فایل جدا ندارد): <b>{to_persian_digits(complete)}</b>")
     if deferred:
-        lines.append(f"⏳ در انتظار ظرفیت صف: <b>{to_persian_digits(deferred)}</b>")
+        lines.append(f"⏳ کمی بعد ارسال می‌شود: <b>{to_persian_digits(deferred)}</b>")
     if failed:
         lines.append(f"🔴 نیازمند بررسی: <b>{to_persian_digits(failed)}</b>")
     lines.extend(
         (
             "",
-            "<blockquote>فایل‌ها به ترتیب سبد وارد همان صف محافظت‌شدهٔ ربات می‌شوند. "
-            "اگر موردی همین حالا در صف باشد دوباره صف‌بندی نمی‌شود.</blockquote>",
+            "<blockquote>فایل‌ها پشت سر هم همین‌جا می‌رسند.</blockquote>",
         )
     )
     rows: list[list[dict]] = []
@@ -304,7 +303,7 @@ def cart_delivery_screen(payload: dict) -> Screen:
     rows.extend(
         (
             [button("🛒 سبد خرید", action="cart")],
-            [button("🏠 منوی اصلی", action="home")],
+            [button("🏠 خانه", action="home")],
         )
     )
     return Screen("\n".join(lines), keyboard(*rows))

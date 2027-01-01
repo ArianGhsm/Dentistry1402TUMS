@@ -16,7 +16,7 @@ PAYLOAD = {"success": True, "eligible": True, "revision": "a" * 24,
 class FinalExamScheduleTests(TestCase):
     def test_full_screen_and_cohort(self):
         screen = final_exam_schedule_screen(PAYLOAD)
-        for text in ("برنامه امتحانات نظری", "چهارشنبه ۱۴۰۵/۰۹/۱۸", "۱۴:۳۰", "آمفی‌تئاتر ۴۰۰ نفره"):
+        for text in ("برنامه امتحانات", "چهارشنبه ۱۴۰۵/۰۹/۱۸", "۱۴:۳۰", "آمفی‌تئاتر ۴۰۰ نفره"):
             self.assertIn(text, screen.text)
             self.assertIn(text, screen.text.rich_html)
         self.assertIn("<table bordered striped compact>", screen.text.rich_html)

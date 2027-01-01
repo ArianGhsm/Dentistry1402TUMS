@@ -47,9 +47,9 @@ class QueuedBookletAuthorizationRetryTests(unittest.TestCase):
 SOURCE_CHAT_ID = -1003706539157
 POWER_SOURCE_CHAT_ID = -1002016459508
 SOURCE_CAPTION = (
-    "📓 جزوه رفرنس جلسه چهارم ورودی ۱۳۹۹ - تومورهای سینوس\n\n"
+    "📓 جزوه رفرنس جلسه چهارم ورودی ۱۴۰۲ - تومورهای سینوس\n\n"
     "📚 گوش و حلق و بینی\n👨‍🏫 استاد ایرانی\n\n"
-    "#گوش_حلق_بینی #ایرانی #ترم۷ #ورودی_۱۳۹۹"
+    "#گوش_حلق_بینی #ایرانی #ترم۷ #ورودی_۱۴۰۲"
 )
 
 
@@ -416,6 +416,54 @@ class BookletDeliveryTests(unittest.TestCase):
             )],
             ["booklet"],
         )
+
+    def test_foreign_cohort_ent_booklet_does_not_route_to_current_session(self) -> None:
+        old_caption = (
+            "📓 جزوه جلسه چهارم ورودی ۱۳۹۹ - تومور های سینوس\n\n"
+            "📚 گوش و حلق و بینی\n👨‍🏫 استاد ایرانی\n"
+            "#گوش_حلق_بینی #ایرانی #ترم۷ #ورودی_۱۳۹۹"
+        )
+        current_caption = (
+            "📓 جزوه جلسه چهارم گوش و حلق و بینی - عفونت‌های عمقی سر و گردن\n\n"
+            "📚 گوش و حلق و بینی\n👨‍🏫 استاد کریمی\n"
+            "#گوش_حلق_بینی #ترم۷ #کریمی"
+        )
+        catalog = copy.deepcopy(BOOKLET_CATALOG)
+        catalog["courses"][0]["sessions"][0].update(
+            title="عفونت‌های عمقی سر و گردن", instructor="دکتر کریمی",
+        )
+        def records(caption, file_id, name):
+            return source_records_from_channel_post({
+                "caption": caption,
+                "document": {"file_id": file_id, "file_name": name, "mime_type": "application/pdf"},
+            }, catalog)
+
+        for caption in (old_caption, current_caption + " #ورودی۱۳۹۹",
+                        current_caption + " #ورودی_1399", current_caption + " ورودی ١٣٩٩"):
+            with self.subTest(caption=caption):
+                self.assertEqual(records(caption, "old", "tumors ent.pdf"), [])
+        self.assertEqual(len(records(current_caption + " #ورودی_۱۴۰۲", "current", "ENT 4.pdf")), 1)
+        with tempfile.TemporaryDirectory() as directory:
+            state = BotState(Path(directory) / "state.sqlite3")
+            try:
+                # Simulate the legacy bad mapping before re-indexing.
+                legacy = records(current_caption, "old", "tumors ent.pdf")[0]
+                legacy["caption"] = old_caption
+                legacy["courseCode"] = "ENT"
+                state.replace_protected_media_message(SOURCE_CHAT_ID, 4, [legacy])
+                state.replace_protected_media_message(
+                    SOURCE_CHAT_ID, 203, records(current_caption, "correct", "ENT 4.pdf"),
+                )
+                state.replace_protected_media_message(
+                    SOURCE_CHAT_ID, 4, records(old_caption, "old", "tumors ent.pdf"),
+                )
+                sources = state.protected_media_for_tag(
+                    course_tag="گوش_حلق_بینی", term=7, session_no=4, content_kind="booklet",
+                )
+                self.assertEqual([(r["sourceMessageId"], r["fileName"]) for r in sources],
+                                 [(203, "ENT 4.pdf")])
+            finally:
+                state.close()
 
     def test_caption_routes_booklet_reference_to_both_sections(self) -> None:
         parsed = parse_source_caption(SOURCE_CAPTION, BOOKLET_CATALOG)
@@ -941,7 +989,7 @@ class BookletDeliveryTests(unittest.TestCase):
 
                 app.handle(callback("booklet-resource:ent:4:booklet"))
                 self.assertEqual(len(dispatcher.jobs), 1)
-                self.assertIn("فایل در صف امن", api.edited[-1][2])
+                self.assertIn("فایل در صف ارسال", api.edited[-1][2])
                 self.assertIn("inline_keyboard", api.edited[-1][3])
                 self.assertNotIn("keyboard", api.edited[-1][3])
             finally:
@@ -969,7 +1017,7 @@ class BookletDeliveryTests(unittest.TestCase):
                     },
                 }})
                 self.assertTrue(api.edited)
-                self.assertIn("آرشیو امن جزوات", api.edited[-1][2])
+                self.assertIn("درس موردنظرت را انتخاب کن", api.edited[-1][2])
                 self.assertNotIn("دسترسی عمومی جزوات تا شروع دوره بسته است", api.edited[-1][2])
                 labels = {
                     item["text"]
@@ -1008,7 +1056,7 @@ class BookletDeliveryTests(unittest.TestCase):
                     },
                 }})
                 self.assertTrue(api.edited)
-                self.assertIn("آرشیو امن جزوات", api.edited[-1][2])
+                self.assertIn("درس موردنظرت را انتخاب کن", api.edited[-1][2])
 
                 app.handle({"callback_query": {
                     "id": "paid-regular-booklet",
@@ -1019,7 +1067,7 @@ class BookletDeliveryTests(unittest.TestCase):
                         "chat": {"id": 21, "type": "private"},
                     },
                 }})
-                self.assertIn("دسترسی جزوات ترم ۷", api.edited[-1][2])
+                self.assertIn("اشتراک جزوات ترم ۷", api.edited[-1][2])
                 self.assertFalse(app.booklet_access_allowed(
                     21,
                     {"term": 7, "courseTag": "روش_تحقیق۲"},
@@ -1055,40 +1103,34 @@ class BookletDeliveryTests(unittest.TestCase):
                     "message": {"message_id": 7, "chat": {"id": 10, "type": "private"}},
                 }})
                 self.assertTrue(api.edited)
-                self.assertIn("آرشیو امن جزوات", api.edited[-1][2])
+                self.assertIn("درس موردنظرت را انتخاب کن", api.edited[-1][2])
                 self.assertIn("inline_keyboard", api.edited[-1][3])
             finally:
                 state.close()
 
     def test_booklet_delivery_caption_preserves_private_channel_caption(self) -> None:
         for kind in ("booklet", "ai_booklet"):
-            caption = _protected_delivery_caption(
-                {"contentKind": kind, "caption": SOURCE_CAPTION},
-                "TRC-ABCDE-FGHIJ",
-            )
+            caption = _protected_delivery_caption({"contentKind": kind, "caption": SOURCE_CAPTION})
             self.assertIn(SOURCE_CAPTION, caption)
-            self.assertIn("🔐 نسخهٔ شخصی‌سازی‌شده", caption)
-            self.assertIn("TRC-ABCDE-FGHIJ", caption)
+            self.assertIn("🔐 فایل محافظت‌شده", caption)
+            self.assertNotIn("کد رهگیری", caption)
 
         reference_caption = _protected_delivery_caption(
             {"contentKind": "reference", "caption": SOURCE_CAPTION},
-            "TRC-ABCDE-FGHIJ",
         )
         self.assertNotIn(SOURCE_CAPTION, reference_caption)
-        self.assertIn("🔐 نسخهٔ شخصی‌سازی‌شده", reference_caption)
+        self.assertIn("🔐 فایل محافظت‌شده", reference_caption)
 
         escaped_caption = _protected_delivery_caption(
             {"contentKind": "booklet", "caption": "جلسه <۱> & نکته"},
-            "TRC-ABCDE-FGHIJ",
         )
         self.assertIn("جلسه &lt;۱&gt; &amp; نکته", escaped_caption)
 
         long_caption = _protected_delivery_caption(
             {"contentKind": "booklet", "caption": "الف" * 1400},
-            "TRC-ABCDE-FGHIJ",
         )
         self.assertLess(len(long_caption), 1024)
-        self.assertIn("…\n\n🔐 نسخهٔ شخصی‌سازی‌شده", long_caption)
+        self.assertIn("…\n\n🔐 فایل محافظت‌شده", long_caption)
 
     def test_transport_always_protects_source_copy_and_personalized_file_id(self) -> None:
         class CapturingApi(TelegramBotApi):
@@ -1141,30 +1183,7 @@ class BookletDeliveryTests(unittest.TestCase):
         with self.assertRaises(BotApiError):
             bale.send_protected_media(20, source)
 
-    def test_forwarding_exception_requires_exact_verified_canonical_student(self) -> None:
-        dispatcher = object.__new__(ProtectedMediaDispatcher)
-        dispatcher.forwardable_student_number = "12345678901"
-        dispatcher.account_provider = lambda _uid: {
-            "linked": True, "authComplete": True,
-            "user": {"studentNumber": "12345678901"},
-        }
-        self.assertTrue(dispatcher._forwarding_unlocked_for_watermarked_pdf(123))
-        dispatcher.account_provider = lambda _uid: {
-            "linked": True, "authComplete": True,
-            "user": {"studentNumber": "12345678902"},
-        }
-        self.assertFalse(dispatcher._forwarding_unlocked_for_watermarked_pdf(123))
-        dispatcher.account_provider = lambda _uid: {
-            "linked": True, "authComplete": False,
-            "user": {"studentNumber": "12345678901"},
-        }
-        self.assertFalse(dispatcher._forwarding_unlocked_for_watermarked_pdf(123))
-        dispatcher.account_provider = lambda _uid: (_ for _ in ()).throw(RuntimeError("offline"))
-        self.assertFalse(dispatcher._forwarding_unlocked_for_watermarked_pdf(123))
-        dispatcher.account_provider = None
-        self.assertFalse(dispatcher._forwarding_unlocked_for_watermarked_pdf(123))
-
-    def test_pdf_power_uses_direct_protected_source_copy_without_watermark(self) -> None:
+    def test_pdf_power_uses_direct_protected_source_copy(self) -> None:
         class PowerApi:
             def __init__(self) -> None:
                 self.copies = []
@@ -1213,7 +1232,6 @@ class BookletDeliveryTests(unittest.TestCase):
                     api=api,
                     state=state,
                     authorize=lambda _user, _source: True,
-                    temp_root=Path(directory) / "jobs",
                     workers=1,
                     max_queue=4,
                 )
@@ -1232,24 +1250,6 @@ class BookletDeliveryTests(unittest.TestCase):
                     dispatcher.close()
                 state.close()
 
-    def test_initial_personalized_upload_sets_multipart_protect_content(self) -> None:
-        class MultipartTransport:
-            def post_multipart_file(self, path, **kwargs):
-                self.path = path
-                self.kwargs = kwargs
-                return 200, b'{"ok":true,"result":{"message_id":11}}'
-
-        with tempfile.TemporaryDirectory() as directory:
-            document = Path(directory) / "personalized.pdf"
-            document.write_bytes(b"%PDF-1.4\n%%EOF\n")
-            api = object.__new__(TelegramBotApi)
-            api._path = "/bot-test"
-            api._transport = MultipartTransport()
-            result = api.send_protected_document_path(20, document)
-            self.assertEqual(result["message_id"], 11)
-            self.assertEqual(api._transport.kwargs["fields"]["protect_content"], "true")
-            self.assertEqual(api._transport.kwargs["content_type"], "application/pdf")
-
     def test_legacy_booklet_reply_dialog_is_migrated_to_inline_ui(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             state = BotState(Path(directory) / "state.sqlite3")
@@ -1266,61 +1266,40 @@ class BookletDeliveryTests(unittest.TestCase):
                 self.assertEqual(api.reply_keyboards_removed, [10])
                 self.assertIn("inline_keyboard", api.sent[-1][2])
                 self.assertNotIn("keyboard", api.sent[-1][2])
-                self.assertIn("آرشیو امن جزوات", api.sent[-1][1])
+                self.assertIn("درس موردنظرت را انتخاب کن", api.sent[-1][1])
             finally:
                 state.close()
 
-    @unittest.skipUnless(__import__("importlib").util.find_spec("pymupdf"), "PyMuPDF unavailable")
-    def test_pdf_dispatcher_personalizes_once_caches_file_id_and_cleans_temp(self) -> None:
-        import shutil
-        import pymupdf
+    def test_pdf_dispatcher_never_downloads_or_modifies_pdfs(self) -> None:
+        """Without original delivery, a private PDF is a protected Telegram copy.
+
+        A paid non-DentNote PDF is sent by its Telegram file_id, still protected.
+        Nothing is downloaded, personalized or uploaded by the server.
+        """
 
         class PdfApi:
-            def __init__(self, source_path: Path) -> None:
-                self.source_path = source_path
-                self.downloads = 0
-                self.uploads = 0
-                self.cached_sends = []
+            def __init__(self) -> None:
+                self.protected = []
+                self.originals = []
                 self.sent = []
 
-            def download_file(self, _file_id, destination, *, max_bytes):
-                self.downloads += 1
-                shutil.copyfile(self.source_path, destination)
-                return {"bytes": destination.stat().st_size}
-
-            def send_protected_document_path(self, chat_id, document_path, *, caption, filename):
-                self.uploads += 1
-                self.assert_path = document_path
-                self.assert_bytes = document_path.stat().st_size
-                self.assert_filename = filename
-                self.upload_caption = caption
-                return {
-                    "message_id": 700 + self.uploads,
-                    "document": {"file_id": "personalized-file", "file_unique_id": "personalized-unique"},
-                }
-
-            def send_protected_document_curl(self, chat_id, document_path, *, caption, protect_content=True):
-                self.upload_protect_content = protect_content
-                return self.send_protected_document_path(
-                    chat_id, document_path, caption=caption, filename="dent1402-personalized.pdf"
-                )
-
             def send_protected_media(self, chat_id, source, *, personalized_file_id="", caption="", protect_content=True):
-                self.cached_sends.append((personalized_file_id, caption, protect_content))
-                return {"message_id": 800 + len(self.cached_sends)}
+                self.protected.append((chat_id, int(source.get("sourceMessageId") or 0), personalized_file_id, caption, protect_content))
+                return {"message_id": 800 + len(self.protected)}
+
+            def send_original_booklet_pdf(self, *args, **kwargs):
+                self.originals.append((args, kwargs))
+                return {"message_id": 700}
 
             def send(self, chat_id, text, keyboard):
                 self.sent.append((chat_id, text, keyboard))
                 return {"message_id": 900}
 
+            def __getattr__(self, name):
+                raise AssertionError(f"unexpected Telegram API call: {name}")
+
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            source_pdf = root / "source.pdf"
-            document = pymupdf.open()
-            page = document.new_page(width=595, height=842)
-            page.insert_text((72, 100), "Protected delivery fixture")
-            document.save(source_pdf)
-            document.close()
             state = BotState(root / "state.sqlite3")
             dispatcher = None
             try:
@@ -1334,61 +1313,36 @@ class BookletDeliveryTests(unittest.TestCase):
                 source_id = int(state.protected_media_for(
                     course_code="ENT", term=7, session_no=4, content_kind="booklet"
                 )[0]["id"])
-                font = next(path for path in (
-                    Path("dent_bot/assets/fonts/B_Nazanin_Bold.ttf"),
-                    Path("C:/Windows/Fonts/tahoma.ttf"),
-                    Path("/usr/share/fonts/truetype/noto/NotoNaskhArabic-Regular.ttf"),
-                    Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
-                ) if path.is_file())
-                api = PdfApi(source_pdf)
-                temp_root = root / "jobs"
+                api = PdfApi()
                 dispatcher = ProtectedMediaDispatcher(
                     api=api,
                     state=state,
                     authorize=lambda _user, _source: True,
-                    identity_provider=lambda _user: {"identity": {
-                        "fullName": "کاربر آزمایشی", "nationalCode": "0012345678",
-                        "phoneNumber": "09123456789",
-                    }},
-                    fingerprint_key=b"k" * 32,
-                    account_provider=lambda _user: {
-                        "linked": True, "authComplete": True,
-                        "user": {"studentNumber": "12345678901"},
-                    },
-                    forwardable_student_number="12345678901",
-                    watermark_font=font,
-                    temp_root=temp_root,
-                    # Prefer the in-process assembler where available; this test
-                    # asserts recipient policy, not external qpdf behavior.
-                    qpdf_binary="" if __import__("importlib").util.find_spec("pikepdf") else "qpdf",
+                    original_booklet_delivery=False,
+                    original_booklet_source_chat_id=SOURCE_CHAT_ID,
                     workers=1,
                     max_queue=24,
-                    same_document_cooldown_seconds=1,
                 )
                 self.assertEqual(dispatcher.enqueue(20, source_id), "queued")
                 dispatcher.queue.join()
-                self.assertEqual(api.downloads, 1)
-                self.assertEqual(api.uploads, 1)
-                self.assertIs(api.upload_protect_content, False)
-                self.assertGreater(api.assert_bytes, source_pdf.stat().st_size)
-                self.assertEqual(api.assert_filename, "dent1402-personalized.pdf")
-                self.assertIn(SOURCE_CAPTION, api.upload_caption)
-                self.assertIn("🔐 نسخهٔ شخصی‌سازی‌شده", api.upload_caption)
-                self.assertIn("کد رهگیری:", api.upload_caption)
-                self.assertEqual(list(temp_root.glob("job-*")), [])
-                candidates = state.forensic_booklet_candidates()
-                self.assertEqual(len(candidates), 1)
-                self.assertEqual(candidates[0]["telegramFileId"], "personalized-file")
-                time.sleep(1.05)
+                self.assertEqual(api.originals, [])
+                self.assertEqual(len(api.protected), 1)
+                chat_id, message_id, personalized_file_id, caption, protect_content = api.protected[0]
+                self.assertEqual((chat_id, message_id, personalized_file_id), (20, 9, ""))
+                self.assertIs(protect_content, True)
+                self.assertIn(SOURCE_CAPTION, caption)
+                self.assertIn("🔐 فایل محافظت‌شده", caption)
+                self.assertNotIn("کد رهگیری", caption)
+                delivery = state.latest_protected_media_delivery(20, source_id)
+                self.assertEqual(delivery["status"], "sent")
+
+                # The same dispatcher sends the original when the policy is on.
+                dispatcher.original_booklet_delivery = True
+                time.sleep(3.05)
                 self.assertEqual(dispatcher.enqueue(20, source_id), "queued")
                 dispatcher.queue.join()
-                self.assertEqual(api.downloads, 1)
-                self.assertEqual(api.uploads, 1)
-                self.assertEqual(api.cached_sends[0][0], "personalized-file")
-                self.assertIs(api.cached_sends[0][2], False)
-                self.assertIn(SOURCE_CAPTION, api.cached_sends[0][1])
-                self.assertIn("🔐 نسخهٔ شخصی‌سازی‌شده", api.cached_sends[0][1])
-                self.assertIn("کد رهگیری:", api.cached_sends[0][1])
+                self.assertEqual(len(api.originals), 1)
+                self.assertEqual(len(api.protected), 1)
             finally:
                 if dispatcher is not None:
                     dispatcher.close()
@@ -1428,7 +1382,6 @@ class BookletDeliveryTests(unittest.TestCase):
                     api=api,
                     state=state,
                     authorize=lambda _user, _source: True,
-                    temp_root=root / "jobs",
                     workers=1,
                     max_queue=24,
                 )
@@ -1473,7 +1426,7 @@ class BookletDeliveryTests(unittest.TestCase):
                 second = int(state.protected_media_source(2)["id"])
                 dispatcher = ProtectedMediaDispatcher(
                     api=QueueApi(), state=state, authorize=lambda _user, _source: True,
-                    temp_root=Path(directory) / "jobs", workers=1, max_queue=20,
+                    workers=1, max_queue=20,
                 )
                 self.assertEqual(dispatcher.enqueue(90, first), "queued")
                 self.assertEqual(dispatcher.enqueue(90, second), "duplicate")
@@ -1506,77 +1459,9 @@ class BookletDeliveryTests(unittest.TestCase):
                     77, "doc-3", now_epoch=1005, window_seconds=60,
                     max_requests=2, cooldown_seconds=3,
                 ), "rate-limited")
-                state.replace_protected_media_message(SOURCE_CHAT_ID, 41, [{
-                    "contentKind": "booklet", "courseCode": "ENT", "courseName": "ENT",
-                    "courseTag": "ent", "term": 7, "sessionNo": 4,
-                    "telegramMethod": "sendDocument", "fileId": "source",
-                    "fileUniqueId": "atomic-document", "fileName": "source.pdf",
-                    "mimeType": "application/pdf", "caption": "test",
-                }])
-                source_id = int(state.protected_media_for(
-                    course_code="ENT", term=7, session_no=4, content_kind="booklet"
-                )[0]["id"])
-                issuance = state.create_booklet_issuance(
-                    issuance_id="iss_atomiccompletion001", user_id=77, source_id=source_id,
-                    document_id="tgdoc_atomic", trace_code="TRC-ABCDE-FGHIJ",
-                    fingerprint_hash="a" * 64, watermark_version="recipient-pdf-v2",
-                    source_hash="b" * 64,
-                )
-                self.assertTrue(state.mark_booklet_issuance_processing(issuance["issuanceId"]))
-                state.complete_booklet_issuance(
-                    issuance["issuanceId"], telegram_file_id="atomic-file",
-                    telegram_file_unique_id="atomic-unique",
-                )
-                self.assertEqual(state.sent_booklet_issuance(
-                    77, source_id, "tgdoc_atomic", "recipient-pdf-v2"
-                )["telegramFileId"], "atomic-file")
-                self.assertEqual(state.personalized_media_file(77, source_id), "atomic-file")
-                stale = state.create_booklet_issuance(
-                    issuance_id="iss_staleprocessing001", user_id=78, source_id=source_id,
-                    document_id="tgdoc_stale", trace_code="TRC-KLMNO-PQRST",
-                    fingerprint_hash="c" * 64, watermark_version="recipient-pdf-v2",
-                    source_hash="d" * 64,
-                )
-                self.assertTrue(state.mark_booklet_issuance_processing(stale["issuanceId"]))
-                state.connection.execute(
-                    "UPDATE booklet_issuances SET updated_at='2000-01-01 00:00:00' WHERE issuance_id=?",
-                    (stale["issuanceId"],),
-                )
-                state.connection.commit()
-                self.assertEqual(state.recover_stale_booklet_issuances(60), 1)
-                self.assertEqual(state.booklet_issuance_for_source_hash(
-                    78, source_id, "tgdoc_stale", "d" * 64, "recipient-pdf-v2"
-                )["status"], "failed")
             finally:
                 state.close()
 
-    def test_orphan_cleanup_is_age_based(self) -> None:
-        class NoopApi:
-            pass
-
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            temp_root = root / "jobs"
-            temp_root.mkdir()
-            old = temp_root / "job-old"
-            fresh = temp_root / "job-fresh"
-            old.mkdir()
-            fresh.mkdir()
-            old_epoch = time.time() - 7200
-            os.utime(old, (old_epoch, old_epoch))
-            state = BotState(root / "state.sqlite3")
-            dispatcher = None
-            try:
-                dispatcher = ProtectedMediaDispatcher(
-                    api=NoopApi(), state=state, authorize=lambda _user, _source: True,
-                    temp_root=temp_root, orphan_max_age_seconds=3600,
-                )
-                self.assertFalse(old.exists())
-                self.assertTrue(fresh.exists())
-            finally:
-                if dispatcher is not None:
-                    dispatcher.close()
-                state.close()
 
 
 if __name__ == "__main__":

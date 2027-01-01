@@ -56,17 +56,11 @@ source /etc/integrated-dent/dent-bot.env
 set +a
 cd /opt/integrated-dent/telegram/current
 test -x /opt/integrated-dent/telegram-venv/bin/python
-command -v qpdf >/dev/null
-test "$DENT_BOT_BOOKLET_WATERMARK_FONT" = "$telegram_current/dent_bot/assets/fonts/B_Nazanin_Bold.ttf"
-test -r "$DENT_BOT_BOOKLET_WATERMARK_FONT"
-grep -Eq '^DENT_BOT_BOOKLET_FINGERPRINT_KEY=.{43,}$|^DENT_BOT_BOOKLET_FINGERPRINT_KEY=[0-9A-Fa-f]{64}$' /etc/integrated-dent/dent-bot.env
 test -d /var/lib/integrated-dent/dent-bot/tmp/booklets
 test ! -e /opt/integrated-dent/private-reader
 test ! -e /var/lib/integrated-dent/private-reader
 test ! -e /etc/integrated-dent/private-reader.env
 test ! -e /etc/nginx/sites-enabled/private-reader.conf
-runuser -u dentbot -- /opt/integrated-dent/telegram-venv/bin/python -c 'import pymupdf' >/dev/null
-runuser -u dentbot -- /opt/integrated-dent/telegram-venv/bin/python -m dent_bot.forensic_detector --help >/dev/null
 runuser -u dentbot -- /opt/integrated-dent/telegram-venv/bin/python -m dent_bot.health >/dev/null
 runuser -u dentbot -- /opt/integrated-dent/telegram-venv/bin/python - <<'PY'
 import json

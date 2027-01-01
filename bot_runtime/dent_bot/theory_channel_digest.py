@@ -67,8 +67,11 @@ def dispatch_final_exam_channel(*, settings, api, state, site_api) -> str:
             continue
         revision = str(payload.get(revision_key) or "")
         rows = payload.get(rows_key)
+        if isinstance(rows, list) and not rows:
+            # Not published yet is normal at the start of a term, not an error.
+            continue
         if (len(revision) != 24 or any(c not in "0123456789abcdef" for c in revision)
-                or not isinstance(rows, list) or not rows):
+                or not isinstance(rows, list)):
             raise ValueError("Invalid exam timetable revision")
         receipt = receipt_prefix + revision
         if state.has_notification_delivery(receipt):

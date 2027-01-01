@@ -9,6 +9,7 @@ from .navigation import home_guarantee_allowed_for
 from .state import BotState
 
 
+HOME_MENU_ACTIONS = {"v1:notes", "v1:class-operations", "v1:ui-settings", "v1:help"}
 KEYBOARD_CLEANUP_VERSION = "reply-keyboard-v3"
 
 
@@ -43,6 +44,12 @@ class KeyboardInvariantApi:
     def answer_callback(self, callback_id: str, *args, **kwargs):
         if str(callback_id).startswith("reply-choice:"):
             return True
+        # Text/alert ACKs remain synchronous: callers use their real success
+        # status for membership denial and recovery. Synthetic IDs stay local.
+        if not args and not kwargs:
+            defer = getattr(self._delegate, "try_defer_callback_ack", None)
+            if callable(defer) and defer(callback_id) is True:
+                return True
         return self._delegate.answer_callback(callback_id, *args, **kwargs)
 
     def _reply_mode(self, chat_id: int) -> bool:
@@ -105,7 +112,7 @@ class KeyboardInvariantApi:
             "keyboard": rendered,
             "resize_keyboard": True,
             "one_time_keyboard": False,
-            "input_field_placeholder": "از دکمه‌های همین صفحه انتخاب کنید",
+            "input_field_placeholder": "یکی از دکمه‌های زیر را بزن",
         }, choices)
 
     @staticmethod
@@ -143,14 +150,16 @@ class KeyboardInvariantApi:
         rows = reply_markup.get("inline_keyboard")
         if not isinstance(rows, list) or not rows:
             return reply_markup
+        actions = set()
         for row in rows:
             if not isinstance(row, list):
                 return reply_markup
-            for item in row:
-                if isinstance(item, dict) and item.get("callback_data") == "v1:home":
-                    return reply_markup
+            actions.update(item.get("callback_data") for item in row if isinstance(item, dict))
+        # The home menu itself needs no way home.
+        if "v1:home" in actions or HOME_MENU_ACTIONS <= actions:
+            return reply_markup
         markup = dict(reply_markup)
-        markup["inline_keyboard"] = [list(row) for row in rows] + [[{"text": "🏠 منوی اصلی", "callback_data": "v1:home"}]]
+        markup["inline_keyboard"] = [list(row) for row in rows] + [[{"text": "🏠 خانه", "callback_data": "v1:home"}]]
         return markup
 
     def send(self, chat_id: int, text: str, reply_markup: dict) -> dict:

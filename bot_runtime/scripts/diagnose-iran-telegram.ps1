@@ -44,10 +44,6 @@ if [[ "$main_pid" =~ ^[1-9][0-9]*$ ]]; then
   echo "PROCESS_RELEASE=$(basename "$(readlink -f "/proc/$main_pid/cwd" 2>/dev/null || true)")"
 fi
 echo "VENV_PYTHON=$([[ -x /opt/integrated-dent/telegram-venv/bin/python ]] && echo ready || echo missing)"
-echo "QPDF=$(command -v qpdf >/dev/null 2>&1 && echo ready || echo missing)"
-watermark_font="$(sed -n 's/^DENT_BOT_BOOKLET_WATERMARK_FONT=//p' /etc/integrated-dent/dent-bot.env | tail -n 1)"
-echo "FONT=$([[ -n "$watermark_font" && -r "$watermark_font" ]] && echo ready || echo missing)"
-echo "FINGERPRINT_KEY=$(sudo grep -q '^DENT_BOT_BOOKLET_FINGERPRINT_KEY=.' /etc/integrated-dent/dent-bot.env && echo ready || echo missing)"
 echo "RECENT_ERRORS_BEGIN"
 active_since="$(systemctl show integrated-dent-bot.service -p ActiveEnterTimestamp --value)"
 if [[ -n "$active_since" && "$active_since" != n/a ]]; then

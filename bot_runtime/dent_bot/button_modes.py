@@ -10,8 +10,7 @@ def button_mode_screen(mode: str) -> Screen:
         f"حالت فعلی: <b>{current}</b>\n\n"
         "🟦 <b>شیشه‌ای</b>: دکمه‌ها زیر هر پیام قرار می‌گیرند.\n"
         "⌨️ <b>کیبوردی</b>: دکمه‌های هر بخش پایین صفحه دیده می‌شوند.\n\n"
-        "<blockquote>این انتخاب برای همین حساب در ربات ذخیره می‌شود؛ "
-        "هر زمان از تنظیمات قابل تغییر است. مراحل احراز هویت تغییری نمی‌کنند.</blockquote>",
+        "<blockquote>هر وقت خواستی، از همین‌جا عوضش کن.</blockquote>",
         keyboard(
             [button(("✅ " if mode == "inline" else "") + "🟦 دکمه‌های شیشه‌ای", action="ui-mode:inline")],
             [button(("✅ " if mode == "reply" else "") + "⌨️ کیبورد پایین صفحه", action="ui-mode:reply")],

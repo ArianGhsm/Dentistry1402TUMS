@@ -11,7 +11,6 @@ from dent_bot.app import DentBotApp
 from dent_bot.persian_datetime import jalali_to_gregorian
 from dent_bot.runtime import dispatch_payment_result_batch
 from dent_bot.protected_media import DeliveryJob, ProtectedMediaDispatcher
-from dent_bot.pdf_fingerprint import WATERMARK_VERSION
 from dent_bot.state import BotState
 from dent_bot.subscriptions import (
     billing_period_for,
@@ -296,7 +295,7 @@ class TermSubscriptionTests(unittest.TestCase):
         self.assertEqual(revoked["term"], 8)
         self.assertIsNone(self.state.complimentary_term_access_by_id(grant["id"]))
 
-    def test_cached_file_id_is_never_treated_as_permission(self) -> None:
+    def test_revoked_access_never_sends_the_booklet(self) -> None:
         self.state.replace_protected_media_message(-1001234567890, 91, [{
             "contentKind": "booklet", "courseCode": "ENT", "courseName": "ENT",
             "courseTag": "ent", "term": 7, "sessionNo": 4,
@@ -307,36 +306,32 @@ class TermSubscriptionTests(unittest.TestCase):
         source = self.state.protected_media_for(
             course_code="ENT", term=7, session_no=4, content_kind="booklet"
         )[0]
-        document_id = ProtectedMediaDispatcher._document_id(source)
-        issuance = self.state.create_booklet_issuance(
-            issuance_id="iss_cache_auth_test", user_id=20, source_id=source["id"],
-            document_id=document_id, trace_code="TRACE-CACHE", fingerprint_hash="a" * 64,
-            watermark_version=WATERMARK_VERSION, source_hash="b" * 64,
-        )
-        self.state.mark_booklet_issuance_processing(issuance["issuanceId"])
-        self.state.complete_booklet_issuance(
-            issuance["issuanceId"], telegram_file_id="cached-personalized-file"
-        )
 
-        class CacheApi:
+        class CopyApi:
             def __init__(self) -> None:
-                self.cached_sends = 0
+                self.copies = 0
+                self.notices = 0
 
             def send_protected_media(self, *_args, **_kwargs):
-                self.cached_sends += 1
+                self.copies += 1
                 return {"message_id": 1}
 
-        api = CacheApi()
+            def send(self, *_args, **_kwargs):
+                self.notices += 1
+                return {"message_id": 2}
+
+        api = CopyApi()
         dispatcher = ProtectedMediaDispatcher(
             api=api, state=self.state, authorize=lambda _user, _source: False,
-            temp_root=Path(self.temp.name) / "jobs", workers=1, max_queue=20,
+            workers=1, max_queue=20,
         )
         try:
-            with self.assertRaises(PermissionError):
-                dispatcher._send_pdf(
-                    DeliveryJob(20, int(source["id"]), document_id, time.monotonic()), source
-                )
-            self.assertEqual(api.cached_sends, 0)
+            self.assertEqual(dispatcher.enqueue(20, int(source["id"])), "denied")
+            document_id = ProtectedMediaDispatcher._document_id(source)
+            dispatcher.queue.put(DeliveryJob(20, int(source["id"]), document_id, time.monotonic()))
+            dispatcher.queue.join()
+            self.assertEqual(api.copies, 0)
+            self.assertEqual(api.notices, 1)
         finally:
             dispatcher.close()
 

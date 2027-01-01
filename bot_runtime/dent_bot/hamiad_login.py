@@ -1,6 +1,8 @@
 """Owner-only Moodle CAPTCHA handoff. The website remains sole session owner."""
 from __future__ import annotations
 
+import logging
+
 from .api import BotApiError
 from .navid import decode_captcha_data_uri
 from .persian_datetime import format_jalali_datetime
@@ -11,12 +13,10 @@ def hamiad_captcha_caption(expires_at: str) -> str:
     expiry = f"\nاعتبار تصویر: <b>{rendered}</b>" if rendered else ""
     return (
         "<b>🎓 ورود به همیاد</b>\n\n"
-        "<blockquote>🔐 مشخصات ورود از قبل به‌صورت امن در سایت ذخیره شده‌اند.</blockquote>\n\n"
-        "کد پنج‌رقمی یا حروف و اعداد داخل تصویر را با "
-        "<b>پاسخ به همین پیام</b> ارسال کن.\n"
-        "پس از تأیید، اتصال همیاد بررسی و نتیجه اعلام می‌شود."
+        "کد داخل تصویر را با <b>پاسخ به همین پیام</b> بفرست. "
+        "نام کاربری و رمزت از قبل در سایت ذخیره است."
         f"{expiry}\n\n"
-        "<blockquote>برای دریافت تصویر تازه، دستور /hamiad را بفرست.</blockquote>"
+        "برای تصویر تازه /hamiad را بفرست."
     )
 
 
@@ -65,7 +65,7 @@ def send_hamiad_login_challenge(*, api, state, site_api, owner_id: int) -> dict:
         reply_markup={
             "force_reply": True,
             "selective": True,
-            "input_field_placeholder": "کد کپچای همیاد",
+            "input_field_placeholder": "کد داخل تصویر",
         },
         filename="hamiad-captcha.png",
     )
@@ -77,122 +77,148 @@ def send_hamiad_login_challenge(*, api, state, site_api, owner_id: int) -> dict:
 
 
 def is_hamiad_captcha_reply(app, message: dict) -> bool:
+    """A reply to the picture, or just the code while the picture is waiting."""
+    from .student_assistant import challenge_expired, clean_captcha_answer
+
     pending = app.state.hamiad_challenge()
     if not pending:
         return False
     reply = dict(message.get("reply_to_message") or {})
-    return int(reply.get("message_id") or 0) == int(pending["message_id"])
+    if reply:
+        return int(reply.get("message_id") or 0) == int(pending["message_id"])
+    return (
+        bool(clean_captcha_answer(str(message.get("text") or "")))
+        and not challenge_expired(str(pending["expires_at"]))
+        and app.state.dialog(app.owner_id) is None
+    )
 
 
-def show_hamiad_overview(app, chat_id: int, owner_id: int) -> None:
-    import html
+def _painter(app, chat_id: int):
+    """One message that starts as "wait" and ends as the result."""
+    message = {"id": 0}
 
-    from .classops_shell import hamiad_overview_screen
-    from .site_api import SiteApiError
-    from .ui import Screen, button, keyboard
+    def paint(text, markup) -> None:
+        if message["id"]:
+            try:
+                app.api.edit(chat_id, message["id"], text, markup)
+                return
+            except BotApiError:
+                message["id"] = 0
+        message["id"] = int(dict(app.api.send(chat_id, text, markup) or {}).get("message_id") or 0)
 
-    try:
-        result = app.site_api.request("hamiadDashboardV1", owner_id)
-        screen = hamiad_overview_screen(
-            dict(result.get("dashboard") or {}), site_url=app.site_url
-        )
-    except SiteApiError as error:
-        screen = Screen(
-            "<b>🎓 مرکز همیاد</b>\n\n<blockquote>"
-            + html.escape(str(error)) + "</blockquote>",
-            keyboard(
-                [button("🌐 ورود به همیاد", url=app.site_url.rstrip("/") + "/hamiad/")],
-                [button("🏠 خانه", action="home")],
-            ),
-        )
-    app.api.send(chat_id, screen.text, screen.keyboard)
+    return paint
+
+
+def _home_keyboard():
+    from .ui import button, keyboard
+
+    return keyboard([button("↩️ مرکز همیاد", action="hamiad-center"), button("🏠 خانه", action="home")])
+
+
+def _retry_keyboard(app):
+    from .ui import button, keyboard
+
+    return keyboard(
+        [button("🔐 تصویر جدید همیاد", action="hamiad:login", style="primary")],
+        [button("🌐 همیاد در سایت", url=app.site_url.rstrip("/") + "/hamiad/")],
+        [button("↩️ مرکز همیاد", action="hamiad-center"), button("🏠 خانه", action="home")],
+    )
 
 
 def start_hamiad_login(app, chat_id: int) -> None:
-    from .classops_shell import hamiad_overview_screen
+    """The university takes from one second to a minute, so a thread waits for it."""
+    from .hamiad_center import hamiad_center, open_hamiad
     from .message_frames import frame_error
     from .site_api import SiteApiError
-    from .ui import button, keyboard
 
     if app.site_api is None:
-        app.api.send(chat_id, frame_error("ارتباط امن با همیاد برقرار نیست."))
+        app.api.send(chat_id, frame_error("ارتباط با همیاد برقرار نیست."), _home_keyboard())
         return
-    try:
-        result = send_hamiad_login_challenge(
-            api=app.api, state=app.state, site_api=app.site_api,
-            owner_id=app.owner_id,
-        )
-        if result.get("status") == "connected":
-            dashboard = app.site_api.request("hamiadDashboardV1", app.owner_id)
-            screen = hamiad_overview_screen(
-                dict(dashboard.get("dashboard") or {}), site_url=app.site_url,
+    center = hamiad_center(app)
+    if not center.begin_login():
+        app.api.send(chat_id, "⏳ ورود به همیاد در حال انجام است؛ نتیجه همین‌جا می‌آید.", _home_keyboard())
+        return
+
+    paint = _painter(app, chat_id)
+
+    def work() -> None:
+        try:
+            result = send_hamiad_login_challenge(
+                api=app.api, state=app.state, site_api=app.site_api, owner_id=app.owner_id,
             )
-            app.api.send(chat_id, screen.text, screen.keyboard)
-    except (SiteApiError, BotApiError) as error:
-        app.api.send(
-            chat_id,
-            frame_error(str(error)),
-            keyboard(
-                [button("🔐 تصویر جدید همیاد", action="hamiad:login")],
-                [button("🌐 پنل همیاد", url=app.site_url.rstrip("/") + "/hamiad/")],
-            ),
-        )
+            if result.get("status") == "connected":
+                open_hamiad(
+                    app, "hamiad:refresh:center",
+                    show=lambda screen: paint(screen.text, screen.keyboard), is_current=lambda: True,
+                )
+            else:
+                paint("🔐 تصویر ورود را فرستادم. کد داخلش را بفرست.", _home_keyboard())
+        except (SiteApiError, BotApiError) as error:
+            paint(frame_error(str(error)), _retry_keyboard(app))
+        except Exception:
+            logging.exception("hamiad login start failed")
+            paint(frame_error("تصویر ورود همیاد آماده نشد."), _retry_keyboard(app))
+        finally:
+            center.end_login()
+
+    try:
+        paint("⏳ در حال وصل شدن به همیاد…", _home_keyboard())
+    except BaseException:
+        center.end_login()
+        raise
+    center.spawn(work)
 
 
 def complete_hamiad_captcha(app, chat_id: int, text: str, message: dict) -> None:
+    from .hamiad_center import hamiad_center
     from .message_frames import frame_error
     from .site_api import SiteApiError
     from .student_assistant import challenge_expired, clean_captcha_answer
     from .ui import button, keyboard
 
     pending = app.state.hamiad_challenge()
-    if not pending:
-        return
-    reply = dict(message.get("reply_to_message") or {})
-    reply_id = int(reply.get("message_id") or 0)
-    if reply_id != int(pending["message_id"]):
+    if not pending or not is_hamiad_captcha_reply(app, message):
         return
     code = clean_captcha_answer(text)
     if not code or len(code) > 10:
         app.api.send(
             chat_id,
-            frame_error("کد تصویر باید بین ۴ تا ۱۰ حرف یا عدد باشد؛ با پاسخ به همان عکس ارسال کن."),
+            frame_error("کد تصویر باید بین ۴ تا ۱۰ حرف یا عدد باشد؛ دوباره بفرستش."),
+            _retry_keyboard(app),
         )
         return
     if challenge_expired(str(pending["expires_at"])):
         app.state.clear_hamiad_challenge()
-        app.api.send(
-            chat_id,
-            frame_error("این کپچا منقضی شده است."),
-            keyboard([button("🔐 تصویر جدید همیاد", action="hamiad:login")]),
-        )
+        app.api.send(chat_id, frame_error("مهلت این تصویر تمام شده است."), _retry_keyboard(app))
         return
-    consumed = app.state.take_hamiad_challenge(message_id=reply_id)
-    if not consumed or app.site_api is None:
+    if app.site_api is None:
         return
-    try:
-        result = app.site_api.hamiad_login_complete(
-            app.owner_id,
-            challenge_ref=str(consumed["challenge_ref"]),
-            captcha_code=code.upper(),
-        )
-        if result.get("status") != "connected":
-            raise SiteApiError("ورود به همیاد تأیید نشد.")
-        app.api.send(
-            chat_id,
-            "<b>✅ ورود به همیاد تأیید شد</b>\n\n"
-            "<blockquote>نشست دانشگاه در سایت ذخیره شد و درس‌ها و تکالیف قابل بررسی‌اند.</blockquote>",
-            keyboard(
-                [button("📚 مشاهده همیاد", action="hamiad-center")],
-                [button("🏠 خانه", action="home")],
-            ),
-        )
-    except SiteApiError as error:
-        app.api.send(
-            chat_id,
-            frame_error(str(error) + " برای ورود دوباره تصویر تازه بگیر."),
-            keyboard(
-                [button("🔐 تصویر جدید همیاد", action="hamiad:login")],
-                [button("🌐 پنل همیاد", url=app.site_url.rstrip("/") + "/hamiad/")],
-            ),
-        )
+    consumed = app.state.take_hamiad_challenge(message_id=int(pending["message_id"]))
+    if not consumed:
+        return
+    paint = _painter(app, chat_id)
+
+    def work() -> None:
+        try:
+            result = app.site_api.hamiad_login_complete(
+                app.owner_id,
+                challenge_ref=str(consumed["challenge_ref"]),
+                captcha_code=code.upper(),
+            )
+            if result.get("status") != "connected":
+                raise SiteApiError("ورود به همیاد تأیید نشد.")
+            paint(
+                "<b>✅ ورود به همیاد تأیید شد</b>\n\nحالا درس‌ها و تکلیف‌ها را می‌توانی ببینی.",
+                keyboard(
+                    [button("📚 دیدن همیاد", action="hamiad:refresh:center", style="primary")],
+                    [button("🏠 خانه", action="home")],
+                ),
+            )
+        except SiteApiError as error:
+            paint(frame_error(str(error) + " برای ورود دوباره تصویر تازه بگیر."), _retry_keyboard(app))
+        except Exception:
+            logging.exception("hamiad login failed")
+            paint(frame_error("ورود به همیاد انجام نشد. تصویر تازه بگیر."), _retry_keyboard(app))
+
+    paint("⏳ در حال ورود به همیاد…", _home_keyboard())
+    hamiad_center(app).spawn(work)

@@ -10,19 +10,21 @@ from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
 from .api import BotApiError, TelegramBotApi
-from .navigation import close_stale_dialog_for_home, home_guarantee_allowed_for
+from .account_cache import AccountCache, account_entry_allowed, account_is_linked
+from .navigation import close_abandoned_dialog, close_dialog_for_command, home_guarantee_allowed_for
 from .keyboard_invariant import KeyboardInvariantApi
 from .button_modes import button_mode_screen
 from .state import BotState
 from .payments import identity_from_account
 from .payment_app_workflows import PaymentAppWorkflows
 from .app_shell_screens import home, section
-from .booklet_app_workflows import BookletAppWorkflows
+from .booklet_app_workflows import SITE_CLOSED_CODES, BookletAppWorkflows
 from .cart_app_workflows import CartAppWorkflows
 from .dialog_app_workflows import DialogAppWorkflows
 from .dynamic_screen_workflows import DynamicScreenWorkflows
 from .message_frames import frame_error
 from .site_api import SiteApiClient, SiteApiError
+from .site_memory import SiteMemory
 from .persian_datetime import format_jalali_datetime, to_persian_digits
 from .ui import (
     Screen,
@@ -53,6 +55,7 @@ from .ui import (
     payment_offer_delete_confirmation,
     payment_confirm_screen,
     payment_created_screen,
+    payment_phone_required_screen,
     payment_status_screen,
     payment_product_report_screen,
     payment_transactions_screen,
@@ -71,10 +74,11 @@ from .ui import (
     section as base_section,
 )
 from .navid import local_now, send_daily_challenge
-from .hamiad_login import is_hamiad_captcha_reply, start_hamiad_login, complete_hamiad_captcha, show_hamiad_overview
+from .hamiad_login import is_hamiad_captcha_reply, start_hamiad_login, complete_hamiad_captcha
+from .hamiad_center import send_hamiad_overview
 from .student_assistant import challenge_expired, clean_captcha_answer, send_private_challenge
 from .academic_term7_rich import decorate_academic_notification_screen
-from .classops_shell import canonical_home_screen, owner_management_screen, hamiad_overview_screen
+from .classops_shell import canonical_home_screen, owner_management_screen
 from .feature_router import decorate_feature_screen, route_feature_callback, route_feature_message
 from .onboarding import (
     BACK_STEP,
@@ -104,6 +108,24 @@ from .onboarding import (
 
 
 
+# Leaving the channel arrives as a chat_member event and clears this at once.
+MENU_MEMBERSHIP_SECONDS = 300.0
+
+DOUBLE_TAP_SECONDS = 1.0
+
+# Buttons that change something. A quick second tap may replace the *screen* of the
+# first one, but must not silently cancel what it asked for.
+SIDE_EFFECT_ACTIONS = (
+    "ai-toggle:", "ai-select-", "booklet-resource:", "booklet-ai-get:", "booklet-bulk:", "cart-",
+    "paid-file-get:", "payment-audience-select:", "payment-create", "payment-offer-", "payment-file-new",
+    "payment-tx-", "payment-reminder", "payment-export", "payment-product-share", "prs:", "pps:",
+    "discount-", "term-subscription-buy:", "term-subscription-toggle:", "term-subscription-mode:",
+    "term-subscription-reminders:", "term-subscription-export:", "term-subscription-revoke:",
+    "term-access-policy-add", "notification-action:", "notification-read:", "profile-edit-",
+    "phone-enroll", "identity-", "assistant-action:", "exam-action:", "ui-mode:", "link-account",
+)
+
+
 class DentBotApp(BookletAppWorkflows, CartAppWorkflows, DialogAppWorkflows, DynamicScreenWorkflows, PaymentAppWorkflows):
     def __init__(
         self,
@@ -121,7 +143,6 @@ class DentBotApp(BookletAppWorkflows, CartAppWorkflows, DialogAppWorkflows, Dyna
         required_channel_username: str = "",
         booklet_source_channel_id: int = 0,
         power_source_channel_id: int = 0,
-        paid_file_pdf_max_bytes: int = 20 * 1024 * 1024,
         media_dispatcher=None,
     ) -> None:
         self.api = KeyboardInvariantApi(api, state)
@@ -137,19 +158,30 @@ class DentBotApp(BookletAppWorkflows, CartAppWorkflows, DialogAppWorkflows, Dyna
         self.required_channel_username = required_channel_username.strip().lstrip("@")
         self.booklet_source_channel_id = int(booklet_source_channel_id)
         self.power_source_channel_id = int(power_source_channel_id)
-        self.paid_file_pdf_max_bytes = max(1, int(paid_file_pdf_max_bytes))
         self.media_dispatcher = media_dispatcher
         self._interaction_lock = threading.Lock()
         self._interaction_versions: dict[int, int] = {}
+        self._taps: dict[tuple, float] = {}
+        self._last_tap: dict[int, tuple] = {}
         # Telegram/Bale may deliver two taps from one user close together while
         # different executor threads are active. Fixed stripes keep each user's
         # state transitions ordered without an unbounded per-user lock map.
         self._update_locks = tuple(threading.RLock() for _ in range(64))
         self._onboarding_catalog_cache: dict = {}
         self._onboarding_catalog_cached_at = 0.0
-        self._account_cache: dict[int, tuple[float, dict]] = {}
+        self._site_memory = SiteMemory(state)
+        self._account_cache = AccountCache(memory=self._site_memory)
         self._product_state_cache: dict[int, tuple[float, tuple[str, ...], dict]] = {}
         self._payment_filters: dict[int, dict] = {}
+        # Positive membership cache ONLY for harmless menu navigation.
+        # All private data, file delivery, payments and state-changing routes
+        # retain live getChatMember checks. Never cache a denial or failure.
+        self._menu_membership: dict[int, float] = {}
+        self._menu_membership_lock = threading.Lock()
+        self._menu_membership_epoch = 0
+        # Positive channel checks reused for the files of one delivery.
+        self._delivery_membership: dict[int, tuple[int, float]] = {}
+
 
 
 
@@ -173,14 +205,8 @@ class DentBotApp(BookletAppWorkflows, CartAppWorkflows, DialogAppWorkflows, Dyna
 
     def _screen(self, name: str, user_id: int) -> Screen:
         is_owner = user_id == self.owner_id
-        has_products = False
         cart_count = 0
         if name == "home":
-            if not is_owner:
-                try:
-                    has_products = bool(self._eligible_products(user_id))
-                except SiteApiError:
-                    has_products = False
             try:
                 identity, _account = self._cart_identity(user_id)
                 if identity is not None:
@@ -191,7 +217,6 @@ class DentBotApp(BookletAppWorkflows, CartAppWorkflows, DialogAppWorkflows, Dyna
             self.site_url,
             is_owner=is_owner,
             student_assistant_enabled=self.student_assistant_v1_enabled,
-            has_products=has_products,
             cart_count=cart_count,
         ) if name == "home" else section(name, self.site_url, is_owner=is_owner)
 
@@ -199,19 +224,19 @@ class DentBotApp(BookletAppWorkflows, CartAppWorkflows, DialogAppWorkflows, Dyna
         """Return a blocking screen unless the canonical website link is live."""
         if self.site_api is None:
             return Screen(
-                frame_error("بررسی امن اتصال حساب فعلاً در دسترس نیست؛ دسترسی خصوصی باز نشد."),
+                frame_error("ارتباط با سایت برقرار نشد؛ چند لحظه بعد دوباره امتحان کن."),
                 gateway_screen().keyboard,
             )
         if not hasattr(self.site_api, "account"):
             return Screen(
-                frame_error("بررسی امن اتصال حساب در دسترس نیست؛ دسترسی خصوصی باز نشد."),
+                frame_error("ارتباط با سایت برقرار نشد؛ چند لحظه بعد دوباره امتحان کن."),
                 gateway_screen().keyboard,
             )
         try:
             account = self._account_snapshot(user_id)
         except (SiteApiError, AttributeError) as error:
-            return Screen(frame_error(str(error)), gateway_screen().keyboard)
-        if account.get("linked") is True and account.get("authComplete") is True:
+            return self._site_unavailable_screen(error)
+        if account_is_linked(account):
             return None
         return self._unlinked_access_screen(user_id, account)
 
@@ -226,7 +251,7 @@ class DentBotApp(BookletAppWorkflows, CartAppWorkflows, DialogAppWorkflows, Dyna
             if not dialog or str(dialog.get("kind") or "") != "class-auth-v1":
                 self.state.start_dialog(user_id, "class-auth-v1", "method", {})
             return Screen(
-                frame_error("اتصال حساب کلاس کامل نیست یا از سایت قطع شده است؛ دوباره با یکی از دو مسیر امن وارد شو."),
+                frame_error("اتصال حسابت به سایت کامل نیست یا قطع شده؛ دوباره وارد شو."),
                 class_auth_screen().keyboard,
             )
         if profile and str(profile.get("verifiedAt") or "").strip():
@@ -243,23 +268,45 @@ class DentBotApp(BookletAppWorkflows, CartAppWorkflows, DialogAppWorkflows, Dyna
         """Block every bot option until one approved intake route is complete."""
         if self.site_api is None or not hasattr(self.site_api, "account"):
             return Screen(
-                frame_error("بررسی امن وضعیت ثبت‌نام در دسترس نیست؛ هیچ بخشی باز نشد."),
+                frame_error("ارتباط با سایت برقرار نشد؛ چند لحظه بعد دوباره امتحان کن."),
                 gateway_screen().keyboard,
             )
         try:
             account = self._account_snapshot(user_id)
         except (SiteApiError, AttributeError) as error:
-            return Screen(frame_error(str(error)), gateway_screen().keyboard)
-        if account.get("linked") is True and account.get("authComplete") is True:
-            return None
-        profile = account.get("onboardingProfile")
-        if (
-            isinstance(profile, dict)
-            and str(profile.get("verifiedAt") or "").strip()
-            and not profile.get("isClassMember")
-        ):
+            return self._site_unavailable_screen(error)
+        if account_entry_allowed(account):
             return None
         return self._unlinked_access_screen(user_id, account)
+
+    @staticmethod
+    def _site_unavailable_screen(error: Exception, *, action: str = "home") -> Screen:
+        """The website did not answer: offer a retry, never the sign-up menu."""
+        logging.warning(
+            "website unavailable for a menu type=%s code=%s",
+            type(error).__name__, str(getattr(error, "code", "")),
+        )
+        return Screen(
+            "<b>⚠️ ارتباط با سایت برقرار نشد</b>\n\n"
+            "حساب و خریدهایت سر جایش است؛ چند لحظه بعد دوباره امتحان کن.",
+            keyboard([button("🔄 تلاش دوباره", action=action, style="primary")]),
+        )
+
+    def _auth_dialog_gate(self, user_id: int) -> Screen | None:
+        """The sign-up step to show, unless the class account is linked by now."""
+        screen = self._active_auth_dialog_screen(user_id)
+        if screen is None or self.site_api is None or not hasattr(self.site_api, "account"):
+            return screen
+        try:
+            linked = account_is_linked(self._account_snapshot(user_id))
+        except SiteApiError:
+            return screen
+        if not linked:
+            return screen
+        # Linked on the website while the bot still waited for a login method.
+        self.state.clear_dialog(user_id)
+        self._remove_reply_keyboard(user_id)
+        return None
 
     @staticmethod
     def _requires_canonical_link(name: str) -> bool:
@@ -338,11 +385,43 @@ class DentBotApp(BookletAppWorkflows, CartAppWorkflows, DialogAppWorkflows, Dyna
         sender = dict(callback.get("from") or message.get("from") or {})
         user_id = sender.get("id")
         if isinstance(user_id, int):
+            tap = (message.get("message_id"), str(callback.get("data") or "")) if callback else None
+            if tap is not None and not self._begin_tap(user_id, tap):
+                self.api.answer_callback(str(callback.get("id") or ""))
+                return
             interaction_version = self._claim_interaction(user_id) if callback else None
-            with self._update_locks[user_id % len(self._update_locks)]:
-                self._handle_serialized(update, interaction_version=interaction_version)
+            try:
+                with self._update_locks[user_id % len(self._update_locks)]:
+                    self._handle_serialized(update, interaction_version=interaction_version)
+            finally:
+                if tap is not None:
+                    self._end_tap(user_id, tap)
             return
         self._handle_serialized(update)
+
+    def _begin_tap(self, user_id: int, tap: tuple) -> bool:
+        """A double tap on one button is one request, not two orders or two toggles.
+
+        A button that only opens a screen counts again once another one was tapped.
+        """
+        now = time.monotonic()
+        name = tap[1].removeprefix("v1:")
+        if name == "membership-check":
+            return True
+        changes = name.startswith(SIDE_EFFECT_ACTIONS)
+        with self._interaction_lock:
+            repeated = self._taps.get((user_id, tap), 0.0) > now
+            if repeated and (changes or self._last_tap.get(user_id) == tap):
+                return False
+            if len(self._taps) > 2000:
+                self._taps = {key: until for key, until in self._taps.items() if until > now}
+            self._taps[(user_id, tap)] = now + 60.0
+            self._last_tap[user_id] = tap
+        return True
+
+    def _end_tap(self, user_id: int, tap: tuple) -> None:
+        with self._interaction_lock:
+            self._taps[(user_id, tap)] = time.monotonic() + DOUBLE_TAP_SECONDS
 
     def _handle_inline_query(self, query: dict) -> None:
         if self.platform != "telegram" or not hasattr(self.api, "answer_inline_query"):
@@ -410,7 +489,7 @@ class DentBotApp(BookletAppWorkflows, CartAppWorkflows, DialogAppWorkflows, Dyna
             # The preference is dormant when an account is disconnected or an
             # onboarding dialog is active. The canonical site remains the gate.
             allowed_reply = (
-                self._active_auth_dialog_screen(user_id) is None
+                self._auth_dialog_gate(user_id) is None
                 and self._bot_entry_gate(user_id) is None
             )
         if isinstance(user_id, int) and chat.get("type") == "private":
@@ -451,11 +530,63 @@ class DentBotApp(BookletAppWorkflows, CartAppWorkflows, DialogAppWorkflows, Dyna
                     )
                 else:
                     self._message(dict(update["message"]))
+        except BotApiError:
+            raise
+        except Exception as error:
+            # A tap or a message must never end in silence.
+            logging.exception("update failed kind=%s", kind)
+            if isinstance(user_id, int) and chat.get("type") == "private":
+                screen = self._unexpected_error_screen(error, str(callback.get("data") or ""))
+                self.api.send(int(chat["id"]), screen.text, screen.keyboard)
         finally:
             self.api.end_interaction()
         elapsed = time.monotonic() - started
         if elapsed >= 1.0:
             logging.warning("slow interactive update kind=%s elapsed_ms=%s", kind, int(elapsed * 1000))
+        elif kind == "callback":
+            logging.info("interactive update kind=callback elapsed_ms=%s", int(elapsed * 1000))
+
+    def _unexpected_error_screen(self, error: Exception, data: str = "") -> Screen:
+        name = data[3:] if data.startswith("v1:") else ""
+        action = name if name and self._is_safe_to_repeat(name) else "home"
+        if isinstance(error, SiteApiError):
+            if error.code == "ACCOUNT_LINK_REQUIRED":
+                return account_screen(self.site_url, platform=self.platform)
+            if error.code == "PAYMENT_PHONE_REQUIRED":
+                return payment_phone_required_screen()
+            if error.code in SITE_CLOSED_CODES and self._is_purchase_action(name):
+                return self._purchase_unavailable_screen()
+            if error.status == 0 or error.status >= 500:
+                return self._site_unavailable_screen(error, action=action)
+            return Screen(frame_error(str(error)), keyboard([button("🔄 تلاش دوباره", action=action)]))
+        return Screen(
+            frame_error("این بخش باز نشد؛ یک بار دیگر امتحان کن."),
+            keyboard([button("🔄 تلاش دوباره", action=action)]),
+        )
+
+    @staticmethod
+    def _is_safe_to_repeat(name: str) -> bool:
+        """Buttons that only show something (a retry must not repeat a change)."""
+        return not name.startswith(SIDE_EFFECT_ACTIONS) and len(name.encode("utf-8")) <= 60
+
+    @staticmethod
+    def _is_menu_only_callback(name: str) -> bool:
+        return name in {"home", "help", "ui-settings", "admin", "notes"} or name.startswith(("booklet-course:", "booklet-session:"))
+
+    def invalidate_menu_membership(self, update: dict) -> None:
+        # Called in polling order before dispatch. Clear all entries on a
+        # membership event in the required channel, including bot removal.
+        event = update.get("chat_member") or update.get("my_chat_member")
+        if not isinstance(event, dict):
+            return
+        chat = event.get("chat") or {}
+        if str(chat.get("username") or "").lower() != self.required_channel_username.lower():
+            # A missing username can indicate a rename or removal.
+            if chat.get("username"):
+                return
+        with self._menu_membership_lock:
+            self._menu_membership.clear()
+            self._menu_membership_epoch += 1
 
     def _block_without_required_channel(self, update: dict) -> bool:
         """Fail closed before every Telegram private interaction."""
@@ -478,11 +609,36 @@ class DentBotApp(BookletAppWorkflows, CartAppWorkflows, DialogAppWorkflows, Dyna
             if not callback and owner_dialog is not None and str(owner_dialog.get("kind") or "") == "booklets-v1":
                 return False
         check_unavailable = False
-        try:
-            member = bool(self.api.is_chat_member(f"@{self.required_channel_username}", user_id))
-        except (BotApiError, AttributeError, TypeError, ValueError):
-            member = False
-            check_unavailable = True
+        now = time.monotonic()
+        menu_only = bool(callback) and str(callback.get("data") or "").startswith("v1:") and self._is_menu_only_callback(callback_name)
+        with self._menu_membership_lock:
+            epoch = self._menu_membership_epoch
+            cached = menu_only and self._menu_membership.get(user_id, 0) > now
+        if cached:
+            member = True
+        else:
+            # Both answers are needed before the first screen: ask at the same time.
+            if (
+                callback
+                and callback_name != "membership-check"
+                and self.site_api is not None
+                and hasattr(self.site_api, "account")
+            ):
+                self._account_cache.prefetch(user_id, self.site_api.account)
+            try:
+                member = bool(self.api.is_chat_member(f"@{self.required_channel_username}", user_id))
+            except (BotApiError, AttributeError, TypeError, ValueError):
+                member = False
+                check_unavailable = True
+            with self._menu_membership_lock:
+                if not member:
+                    self._menu_membership.pop(user_id, None)
+                elif epoch == self._menu_membership_epoch:
+                    if len(self._menu_membership) >= 4096:
+                        self._menu_membership = {k: v for k, v in self._menu_membership.items() if v > now}
+                        if len(self._menu_membership) >= 4096:
+                            self._menu_membership.clear()
+                    self._menu_membership[user_id] = now + MENU_MEMBERSHIP_SECONDS
         if member:
             if callback and str(callback.get("data") or "") == "v1:membership-check":
                 callback_id = str(callback.get("id") or "")
@@ -501,7 +657,7 @@ class DentBotApp(BookletAppWorkflows, CartAppWorkflows, DialogAppWorkflows, Dyna
             if callback_id:
                 acknowledged = self.api.answer_callback(
                     callback_id,
-                    "بررسی عضویت فعلاً ممکن نیست." if check_unavailable else "هنوز عضو کانال نیستی.",
+                    "تلگرام جواب نداد؛ دوباره بزن." if check_unavailable else "هنوز عضو کانال نیستی.",
                     show_alert=True,
                 )
                 if acknowledged is False:
@@ -606,15 +762,8 @@ class DentBotApp(BookletAppWorkflows, CartAppWorkflows, DialogAppWorkflows, Dyna
                 )
             else:
                 try:
-                    status_payload = self.site_api.payment_status(user_id, order_token)
-                    status_payload = self._activate_subscription_from_payment_status(
-                        user_id, order_token, dict(status_payload)
-                    )
-                    screen = payment_status_screen(
-                        status_payload,
-                        platform=self.platform,
-                        order_token=order_token,
-                        return_to_bot_enabled=True,
+                    screen = self._payment_status_view(
+                        user_id, order_token, self.site_api.payment_status(user_id, order_token)
                     )
                 except SiteApiError as error:
                     screen = (
@@ -630,13 +779,17 @@ class DentBotApp(BookletAppWorkflows, CartAppWorkflows, DialogAppWorkflows, Dyna
         if command == "/start" and not command_argument:
             self._start_onboarding_gateway(int(chat["id"]), user_id)
             return
-        if text == START_GENERIC and self.state.dialog(user_id) is None:
-            self._begin_entry_route(int(chat["id"]), user_id, requested="generic")
-            return
-        if text == START_CLASS and self.state.dialog(user_id) is None:
-            self._begin_entry_route(int(chat["id"]), user_id, requested="class")
-            return
-        auth_dialog = self._active_auth_dialog_screen(user_id)
+        if text.startswith("/"):
+            close_dialog_for_command(self.state, user_id)
+        if text in {START_GENERIC, START_CLASS}:
+            # An abandoned non-login dialog must not make the sign-up buttons dead.
+            close_dialog_for_command(self.state, user_id)
+            if self.state.dialog(user_id) is None:
+                self._begin_entry_route(
+                    int(chat["id"]), user_id, requested="generic" if text == START_GENERIC else "class"
+                )
+                return
+        auth_dialog = self._auth_dialog_gate(user_id)
         if auth_dialog is not None:
             if not text.startswith("/") and self._handle_dialog_message(
                 int(chat["id"]), user_id, text, sender=sender, message=message
@@ -694,7 +847,7 @@ class DentBotApp(BookletAppWorkflows, CartAppWorkflows, DialogAppWorkflows, Dyna
             if command == "/hamiad":
                 start_hamiad_login(self, int(chat["id"]))
             else:
-                show_hamiad_overview(self, int(chat["id"]), user_id)
+                send_hamiad_overview(self, int(chat["id"]))
             return
         if user_id == self.owner_id and is_hamiad_captcha_reply(self, message):
             complete_hamiad_captcha(self, int(chat["id"]), text, message)
@@ -738,7 +891,7 @@ class DentBotApp(BookletAppWorkflows, CartAppWorkflows, DialogAppWorkflows, Dyna
         if not answer:
             self.api.send(
                 chat_id,
-                frame_error("کد تصویر باید ۴ تا ۱۲ حرف یا عدد باشد و با Reply به همان تصویر ارسال شود."),
+                frame_error("کد تصویر باید ۴ تا ۱۲ حرف یا عدد باشد و در پاسخ (Reply) به همان تصویر فرستاده شود."),
                 self._screen("student-assistant", user_id).keyboard,
             )
             return
@@ -819,7 +972,7 @@ class DentBotApp(BookletAppWorkflows, CartAppWorkflows, DialogAppWorkflows, Dyna
         pending = self.state.navid_challenge()
         code = re.sub(r"[^A-Za-z0-9]", "", text).upper()
         if not pending or len(code) < 4 or len(code) > 10 or self.site_api is None:
-            self.api.send(chat_id, frame_error("کد کپچا معتبر نیست؛ با /navid تصویر تازه بگیر."), home(self.site_url, is_owner=True).keyboard)
+            self.api.send(chat_id, frame_error("کد تصویر درست نبود؛ با /hamiad تصویر تازه بگیر."), home(self.site_url, is_owner=True).keyboard)
             return
         try:
             result = self.site_api.navid_daily_complete(
@@ -842,7 +995,7 @@ class DentBotApp(BookletAppWorkflows, CartAppWorkflows, DialogAppWorkflows, Dyna
             self.state.clear_navid_challenge()
             self.api.send(
                 chat_id,
-                frame_error(f"{str(error)} برای دریافت تصویر تازه /navid را بفرست."),
+                frame_error(f"{str(error)} برای دریافت تصویر تازه /hamiad را بفرست."),
                 home(self.site_url, is_owner=True).keyboard,
             )
 
@@ -865,8 +1018,8 @@ class DentBotApp(BookletAppWorkflows, CartAppWorkflows, DialogAppWorkflows, Dyna
                 score=parts[3],
             )
             course = dict(result.get("course") or {})
-            label = str(course.get("label") or parts[1])
-            text_result = f"<b>🟢 نمره ذخیره شد</b>\n\n{label}\n<blockquote>{parts[3]} از {parts[2]}</blockquote>"
+            label = html.escape(str(course.get("label") or parts[1]))
+            text_result = f"<b>🟢 نمره ذخیره شد</b>\n\n{label}\n<blockquote>{html.escape(parts[3])} از {html.escape(parts[2])}</blockquote>"
             self.api.send(chat_id, text_result, owner_grade_screen(self.site_url).keyboard)
         except SiteApiError as error:
             self.api.send(chat_id, frame_error(str(error)), owner_grade_screen(self.site_url).keyboard)
@@ -892,9 +1045,14 @@ class DentBotApp(BookletAppWorkflows, CartAppWorkflows, DialogAppWorkflows, Dyna
 
     @staticmethod
     def _parse_tomans(text: str) -> int:
-        normalized = text.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"))
-        digits = re.sub(r"[^0-9]", "", normalized)
-        return int(digits or "0")
+        """A plain number, with separators and «تومان» allowed; a sentence is refused."""
+        normalized = str(text).translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"))
+        digits = re.sub(r"[\s,٬،.\u200c\u200f\u200e]|تومان|تومن", "", normalized)
+        if not digits:
+            return 0
+        if re.fullmatch(r"[0-9]{1,15}", digits) is None:
+            raise ValueError("not a plain number")
+        return int(digits)
 
     @staticmethod
     def _platform_profile(sender: dict) -> dict:
@@ -932,7 +1090,7 @@ class DentBotApp(BookletAppWorkflows, CartAppWorkflows, DialogAppWorkflows, Dyna
         else:
             # Repeated /start or the client's Start button resumes the exact
             # saved step. Only explicit cancel/restart may discard progress.
-            active = self._active_auth_dialog_screen(user_id)
+            active = self._auth_dialog_gate(user_id)
             if active is not None:
                 screen = active
             elif dialog is not None and str(dialog.get("kind") or "") == "booklets-v1":
@@ -963,11 +1121,13 @@ class DentBotApp(BookletAppWorkflows, CartAppWorkflows, DialogAppWorkflows, Dyna
 
     def _begin_entry_route(self, chat_id: int, user_id: int, *, requested: str) -> None:
         if self.site_api is None or not hasattr(self.site_api, "account"):
-            screen = Screen(frame_error("بررسی امن وضعیت ثبت‌نام در دسترس نیست؛ هیچ مسیری باز نشد."), gateway_screen().keyboard)
+            screen = Screen(frame_error("ارتباط با سایت برقرار نشد؛ چند لحظه بعد دوباره امتحان کن."), gateway_screen().keyboard)
             self.api.send(chat_id, screen.text, screen.keyboard)
             return
         try:
-            account = self.site_api.account(user_id)
+            self._account_cache.pop(user_id, None)
+            self._product_state_cache.pop(user_id, None)
+            account = self._account_snapshot(user_id, refresh=True, offline_ok=True)
         except (SiteApiError, AttributeError) as error:
             self.api.send(chat_id, frame_error(str(error)), gateway_screen().keyboard)
             return
@@ -1098,6 +1258,11 @@ class DentBotApp(BookletAppWorkflows, CartAppWorkflows, DialogAppWorkflows, Dyna
             return self._interaction_versions.get(user_id) == version
 
     def _callback(self, callback: dict, *, interaction_version: int | None = None) -> None:
+        sender = dict(callback.get("from") or {})
+        chat = dict(dict(callback.get("message") or {}).get("chat") or {})
+        if isinstance(sender.get("id"), int) and chat.get("type") == "private":
+            data = str(callback.get("data") or "")
+            close_abandoned_dialog(self.state, int(sender["id"]), data[3:] if data.startswith("v1:") else data)
         if route_feature_callback(self, callback, interaction_version=interaction_version):
             return
         self._callback_core(callback, interaction_version=interaction_version)
@@ -1116,8 +1281,6 @@ class DentBotApp(BookletAppWorkflows, CartAppWorkflows, DialogAppWorkflows, Dyna
         name = data[3:] if data.startswith("v1:") else "home"
         if name == "submit-note":
             name = "notes"
-        if name == "home":
-            close_stale_dialog_for_home(self.state, user_id)
         owner_action = name in {
             "admin", "system-status", "admin-grades", "admin-payments", "navid", "navid-check",
             "identity-mappings", "identity-mapping-remove-cancel", "identity-mapping-remove-confirm",
@@ -1153,11 +1316,10 @@ class DentBotApp(BookletAppWorkflows, CartAppWorkflows, DialogAppWorkflows, Dyna
             name = "home"
         if not callback.get("_membership_answered"):
             self.api.answer_callback(callback_id)
-        time.sleep(0.08)
-        if not self._interaction_is_current(user_id, interaction_version):
+        if not name.startswith(SIDE_EFFECT_ACTIONS) and not self._interaction_is_current(user_id, interaction_version):
             return
         booklet_owner_bypass = user_id == self.owner_id and self._is_booklet_action(name)
-        auth_dialog = None if booklet_owner_bypass else self._active_auth_dialog_screen(user_id)
+        auth_dialog = None if booklet_owner_bypass else self._auth_dialog_gate(user_id)
         blocked = None if booklet_owner_bypass else (
             auth_dialog or (
                 self._private_access_gate(user_id)
@@ -1225,18 +1387,6 @@ class DentBotApp(BookletAppWorkflows, CartAppWorkflows, DialogAppWorkflows, Dyna
                 except SiteApiError as error:
                     self.api.send(int(chat["id"]), frame_error(str(error)), payment_control_center_screen([]).keyboard)
             return
-        if name == "navid-check" and user_id == self.owner_id:
-            try:
-                result = self.site_api.request("hamiadDashboardV1", user_id)
-                screen = hamiad_overview_screen(dict(result.get("dashboard") or {}), site_url=self.site_url)
-            except SiteApiError as error:
-                screen = Screen(
-                    "<b>🎓 مرکز همیاد</b>\n\n<blockquote>" + html.escape(str(error)) + "</blockquote>",
-                    keyboard([button("🌐 اتصال همیاد", url=self.site_url.rstrip("/") + "/hamiad/")],
-                             [button("🏠 خانه", action="home")]),
-                )
-            self.api.send(int(chat["id"]), screen.text, screen.keyboard)
-            return
         if self._is_booklet_action(name):
             self._handle_booklet_action(
                 chat_id=int(chat["id"]),
@@ -1278,5 +1428,12 @@ class DentBotApp(BookletAppWorkflows, CartAppWorkflows, DialogAppWorkflows, Dyna
     ) -> Screen:
         if name == "ui-settings":
             return button_mode_screen(self.state.button_mode(user_id))
-        screen = self._dynamic_screen_core(name, user_id, request_id=request_id, sender=sender)
+        try:
+            screen = self._dynamic_screen_core(name, user_id, request_id=request_id, sender=sender)
+        except BotApiError:
+            raise
+        except Exception as error:
+            if not isinstance(error, SiteApiError):
+                logging.exception("screen failed action=%s", name.split(":", 1)[0])
+            return self._unexpected_error_screen(error, "v1:" + name)
         return decorate_feature_screen(self, name, user_id, screen)

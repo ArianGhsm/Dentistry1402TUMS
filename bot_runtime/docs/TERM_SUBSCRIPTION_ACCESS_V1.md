@@ -102,11 +102,8 @@ send one durable reminder to a previous-month payer who has neither a
 current-month payment nor complimentary access. The unique notice key prevents
 duplicate spam; owner policy controls reminders and no automatic charge exists.
 
-All eligible PDF recipients still pass the existing canonical watermark
-identity contract and `recipient-pdf-v9`. Paid, complimentary and owner users
-receive only personalized full-identity editions. Voice/non-PDF sends and every
-PDF upload/cache resend keep Telegram `protect_content=true`; no entitlement
-ever exposes an original or clean PDF.
+PDF recipients get the original file, as described in
+`PROTECTED_BOOKLET_DELIVERY.md`; there is no watermark or per-person edition.
 
 ## Migration and recovery
 

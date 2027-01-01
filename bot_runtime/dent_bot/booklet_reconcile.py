@@ -5,7 +5,10 @@ import json
 from typing import Mapping, Sequence
 
 
-RETRY_UNROUTED_SECONDS = 60
+# An unrouted source is a post whose caption matches no catalog course. It is
+# retried only so that a later catalog change can pick it up; retrying it every
+# minute made the reconciler re-forward the same files to the owner forever.
+RETRY_UNROUTED_SECONDS = 15 * 60
 RETRY_FAILED_SECONDS = 60
 
 
@@ -124,7 +127,7 @@ def source_requires_bot_api_hydration(
     file_name: str = "",
     mime_type: str = "",
 ) -> bool:
-    """Only private PDFs need a genuine Bot API file_id for watermark download."""
+    """Only private PDFs need a genuine Bot API file_id (original PDF delivery uses it)."""
     if str(role or "").strip() != "private":
         return False
     return (
@@ -153,3 +156,39 @@ def blocking_private_unrouted(source_summaries: Sequence[Mapping[str, object]]) 
         for item in source_summaries
         if str(item.get("role") or "").strip() == "private"
     )
+
+
+def trim_reconciliation_state(
+    messages: Mapping[str, object],
+    *,
+    live_keys: Sequence[str] | set[str] | frozenset[str],
+    max_entries: int,
+) -> dict[str, object]:
+    """Bound the reconciler state without forgetting messages still in the channel.
+
+    Routed records keep their original ``checkedAt`` forever, so trimming
+    purely by age dropped live, already-routed posts first and made the next
+    run process (and forward) them again. Records for messages seen in the
+    current scan are always kept; only records for messages outside the scan
+    window are trimmed, newest first.
+    """
+    live = {str(key) for key in live_keys}
+
+    def checked_at(item: tuple[str, object]) -> int:
+        value = item[1]
+        if isinstance(value, Mapping):
+            try:
+                return int(value.get("checkedAt") or 0)
+            except (TypeError, ValueError):
+                return 0
+        return 0
+
+    kept = {key: value for key, value in messages.items() if str(key) in live}
+    room = max(0, int(max_entries) - len(kept))
+    others = sorted(
+        ((key, value) for key, value in messages.items() if str(key) not in live),
+        key=checked_at,
+        reverse=True,
+    )[:room]
+    kept.update(others)
+    return kept

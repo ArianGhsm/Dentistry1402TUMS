@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from dent_bot.app import DentBotApp
+from dent_bot.hamiad_center import hamiad_center
 from dent_bot.hamiad_login import hamiad_captcha_caption, send_hamiad_login_challenge, enlarge_hamiad_captcha
 from dent_bot.state import BotState
 
@@ -23,6 +24,9 @@ class MockApi:
     def send(self, chat_id, text, keyboard=None):
         self.sent.append((chat_id, str(text), keyboard))
         return {"message_id": 90}
+
+    def edit(self, chat_id, message_id, text, keyboard=None):
+        return self.send(chat_id, text, keyboard)
 
 
 class MockSite:
@@ -108,6 +112,7 @@ class HamiadHandoffTests(unittest.TestCase):
                 app.handle(msg(10, "12345", 76))
                 self.assertEqual(site.completed, [])
                 app.handle(msg(10, "۱۲۳۴۵", 77))
+                self.assertTrue(hamiad_center(app).wait_idle())
                 self.assertEqual(site.completed, [(10, "A" * 32, "12345")])
                 self.assertIsNone(state.hamiad_challenge())
                 self.assertTrue(any("ورود به همیاد تأیید شد" in text for _, text, _ in api.sent))
@@ -123,12 +128,29 @@ class HamiadHandoffTests(unittest.TestCase):
             app = DentBotApp(api, state, owner_id=10, site_url="https://example.test", site_api=site)
             try:
                 app.handle(msg(10, "/hamiad"))
+                self.assertTrue(hamiad_center(app).wait_idle())
                 self.assertEqual(len(api.photos), 1)
                 self.assertEqual(site.login_calls, [10])
                 self.assertEqual(state.hamiad_challenge()["message_id"], 77)
                 app.handle(msg(20, "/hamiad"))
                 self.assertEqual(len(api.photos), 1)
                 self.assertEqual(site.login_calls, [10])
+            finally:
+                state.close()
+
+    def test_code_without_reply_is_accepted_while_the_picture_waits(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = BotState(Path(directory) / "state.sqlite3")
+            api, site = MockApi(), MockSite()
+            app = DentBotApp(api, state, owner_id=10, site_url="https://example.test", site_api=site)
+            try:
+                app.handle(msg(10, "/hamiad"))
+                self.assertTrue(hamiad_center(app).wait_idle())
+                app.handle(msg(10, "سلام"))
+                self.assertEqual(site.completed, [])
+                app.handle(msg(10, "ab12c"))
+                self.assertTrue(hamiad_center(app).wait_idle())
+                self.assertEqual(site.completed, [(10, "A" * 32, "AB12C")])
             finally:
                 state.close()
 

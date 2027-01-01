@@ -9,7 +9,7 @@ from dent_bot.app import DentBotApp
 from dent_bot.state import BotState
 from dent_bot.ui import button
 from dent_bot.study_campaign import BUNDLES
-from bot_runtime.tests.test_booklet_delivery import BOOKLET_CATALOG, FakeApi, LinkedSite
+from tests.test_booklet_delivery import BOOKLET_CATALOG, FakeApi, LinkedSite
 
 
 class CampaignSite(LinkedSite):
@@ -22,10 +22,6 @@ class CampaignSite(LinkedSite):
 
     def payment_product_states(self, _user_id, _offer_refs):
         return {"states": {}}
-
-    def booklet_watermark_identity(self, _user_id):
-        return {"identity": {"fullName": "آزمون", "nationalCode": "0000000000",
-                             "phoneNumber": "09120000000"}}
 
     def create_bot_cart_payment(self, _user_id, *, items, request_id, discount):
         self.submitted.append((copy.deepcopy(items), request_id, copy.deepcopy(discount)))
@@ -106,12 +102,12 @@ class StudyCampaignTests(unittest.TestCase):
         self.assertEqual(discount["code"], BUNDLES["complete"].discount_code)
         self.assertEqual(sum(int(x["amountRials"]) for x in items) - discount["amount"], 900000)
 
-    def test_entrypoint_from_endo_course_to_both_bundle_buttons(self):
+    def test_ended_campaign_has_no_button_but_old_messages_still_open_it(self):
         app, _state, _site, catalog = self.build()
         course = app._booklet_sessions_screen(20, catalog, "endodontics-basics-2")
         course_actions = [item.get("callback_data", "")
                           for row in course.keyboard["inline_keyboard"] for item in row]
-        self.assertIn("v1:study-packs", course_actions)
+        self.assertNotIn("v1:study-packs", course_actions)
         choices = app._booklet_screen_for_action("study-packs", 20, catalog)
         choices_actions = [item.get("callback_data", "")
                            for row in choices.keyboard["inline_keyboard"] for item in row]
@@ -155,7 +151,7 @@ class StudyCampaignTests(unittest.TestCase):
         screen = app._booklet_resource_screen(
             "booklet-resource:pathology-practical-1:1:dentnote", 20, catalog
         )
-        self.assertIn("هنوز فعال نشده", screen.text)
+        self.assertIn("فروشش هنوز شروع نشده", screen.text)
         self.assertNotIn("در صف امن قرار گرفت", screen.text)
 
     def test_one_dentnote_file_maps_to_nine_session_buttons_but_one_purchase(self):

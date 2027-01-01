@@ -11,14 +11,14 @@ from .message_frames import frame_error
 from .navid import local_now
 from .paid_files import extract_paid_file_source
 from .onboarding import (
-    BACK_STEP, CANCEL, CLASS_OTP, CLASS_SITE, CHANGE_PHONE, CONFIRM_PROFILE,
+    BACK_STEP, CANCEL, CLASS_OTP, CLASS_SITE, LEGACY_CLASS_OTP, LEGACY_CLASS_SITE, CHANGE_PHONE, CONFIRM_PROFILE,
     NEXT_PAGE, PREVIOUS_PAGE, RESEND_OTP, RESTART_PROFILE, SKIP_STUDENT_NUMBER,
     class_auth_screen, class_otp_screen, class_student_number_screen, gateway_screen,
     prompt_screen as onboarding_prompt_screen, success_screen as onboarding_success_screen,
 )
 from .persian_datetime import to_persian_digits
 from .site_api import SiteApiError
-from .subscriptions import parse_jalali_date
+from .subscriptions import owner_moment_iso, parse_jalali_date
 from .ui import (
     Screen, account_screen, button, complimentary_access_list_screen,
     complimentary_search_results_screen, identity_mapping_remove_confirmation,
@@ -47,15 +47,16 @@ class DialogAppWorkflows:
     ) -> bool:
         step = str(dialog.get("step") or "")
         payload = dict(dialog.get("payload") or {})
+        if text == CANCEL:
+            # Leaving must work even while the website does not answer.
+            self.state.clear_dialog(user_id)
+            screen = gateway_screen()
+            self.api.send(chat_id, screen.text, screen.keyboard)
+            return True
         try:
             catalog = self._onboarding_catalog(user_id)
         except SiteApiError as error:
             self.api.send(chat_id, frame_error(str(error)), onboarding_prompt_screen(step, payload, {}).keyboard)
-            return True
-        if text == CANCEL:
-            self.state.clear_dialog(user_id)
-            screen = gateway_screen()
-            self.api.send(chat_id, screen.text, screen.keyboard)
             return True
         if text == BACK_STEP:
             step, payload = self._back_onboarding(step, payload)
@@ -180,13 +181,13 @@ class DialogAppWorkflows:
             contact = dict(message.get("contact") or {})
             contact_user_id = contact.get("user_id")
             if not contact or not str(contact.get("phone_number") or "").strip():
-                self.api.send(chat_id, frame_error("شماره را تایپ نکن؛ Contact خودت را با دکمه ارسال کن."), onboarding_prompt_screen(step, payload, catalog).keyboard)
+                self.api.send(chat_id, frame_error("شماره را تایپ نکن؛ دکمهٔ «ارسال شماره موبایل من» را بزن."), onboarding_prompt_screen(step, payload, catalog).keyboard)
                 return True
             if contact_user_id is not None and str(contact_user_id) != str(sender.get("id") or ""):
-                self.api.send(chat_id, frame_error("فقط Contact متعلق به همین حساب قابل قبول است."), onboarding_prompt_screen(step, payload, catalog).keyboard)
+                self.api.send(chat_id, frame_error("این شمارهٔ خودت نیست؛ دکمهٔ «ارسال شماره موبایل من» را بزن."), onboarding_prompt_screen(step, payload, catalog).keyboard)
                 return True
             if self.platform == "telegram" and contact_user_id is None:
-                self.api.send(chat_id, frame_error("تلگرام این Contact را متعلق به حساب شما اعلام نکرد؛ دکمه ارسال شماره خودم را بزن."), onboarding_prompt_screen(step, payload, catalog).keyboard)
+                self.api.send(chat_id, frame_error("این شمارهٔ خودت نیست؛ دکمهٔ «ارسال شماره موبایل من» را بزن."), onboarding_prompt_screen(step, payload, catalog).keyboard)
                 return True
             try:
                 profile = {key: payload.get(key, "") for key in (
@@ -197,6 +198,10 @@ class DialogAppWorkflows:
                     user_id,
                     profile=profile,
                     phone_number=str(contact.get("phone_number") or ""),
+                    contact_verified=(
+                        self.platform == "telegram"
+                        and str(contact_user_id or "") == str(sender.get("id") or "-")
+                    ),
                 )
             except SiteApiError as error:
                 if error.code == "CLASS_MEMBER_CANONICAL_LINK_REQUIRED":
@@ -237,6 +242,13 @@ class DialogAppWorkflows:
                     message_text = "اطلاعات آموزشی با فهرست فعلی هم‌خوان نیست؛ «مرحله قبل» را بزن و نیمسال یا نوع دوره را دوباره انتخاب کن."
                 self.api.send(chat_id, frame_error(message_text), onboarding_prompt_screen(step, payload, catalog).keyboard)
                 return True
+            if result.get("complete") is True and isinstance(result.get("profile"), dict):
+                self.state.clear_dialog(user_id)
+                self._account_cache.pop(user_id, None)
+                self._remove_reply_keyboard(chat_id)
+                screen = onboarding_success_screen(dict(result["profile"]))
+                self.api.send(chat_id, screen.text, screen.keyboard)
+                return True
             payload = {
                 "profile": profile,
                 "challengeRef": str(result.get("challengeRef") or ""),
@@ -273,6 +285,7 @@ class DialogAppWorkflows:
                     self.api.send(chat_id, frame_error(str(error)), onboarding_prompt_screen(step, payload, catalog).keyboard)
                     return True
                 self.state.clear_dialog(user_id)
+                self._account_cache.pop(user_id, None)
                 self._remove_reply_keyboard(chat_id)
                 screen = onboarding_success_screen(dict(result.get("profile") or {}))
                 self.api.send(chat_id, screen.text, screen.keyboard)
@@ -333,10 +346,10 @@ class DialogAppWorkflows:
                 else:
                     self.state.update_dialog(user_id, step="student-number", payload={})
                     screen = class_student_number_screen()
-            elif step == "method" and text == CLASS_OTP:
+            elif step == "method" and text in {CLASS_OTP, LEGACY_CLASS_OTP}:
                 self.state.update_dialog(user_id, step="student-number", payload={})
                 screen = class_student_number_screen()
-            elif step == "method" and text == CLASS_SITE:
+            elif step == "method" and text in {CLASS_SITE, LEGACY_CLASS_SITE}:
                 try:
                     result = self.site_api.start_link(
                         user_id,
@@ -356,7 +369,10 @@ class DialogAppWorkflows:
                     )
                 except (SiteApiError, AttributeError) as error:
                     screen = Screen(frame_error(str(error)), class_auth_screen().keyboard)
-            elif step == "student-number":
+            elif step == "student-number" or (step == "otp" and text == RESEND_OTP):
+                resend = step == "otp"
+                if resend:
+                    text = str(payload.get("studentNumber") or "")
                 normalized = text.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"))
                 student_number = re.sub(r"[^0-9]", "", normalized)[:20]
                 if len(student_number) < 5:
@@ -371,7 +387,7 @@ class DialogAppWorkflows:
                         if result.get("alreadyLinked") and result.get("authComplete"):
                             self.state.clear_dialog(user_id)
                             self._remove_reply_keyboard(chat_id)
-                            account = self.site_api.account(user_id)
+                            account = self._account_changed(user_id)
                             screen = account_screen(
                                 self.site_url, platform=self.platform,
                                 linked_user=dict(account.get("user") or {}),
@@ -385,8 +401,14 @@ class DialogAppWorkflows:
                             }
                             self.state.update_dialog(user_id, step="otp", payload=payload)
                             screen = class_otp_screen(payload["phoneMasked"])
+                            if resend:
+                                screen = Screen("<b>✅ کد تازه ارسال شد</b>\n\n" + screen.text, screen.keyboard)
                     except (SiteApiError, AttributeError) as error:
-                        screen = Screen(frame_error(str(error)), class_student_number_screen().keyboard)
+                        screen = Screen(
+                            frame_error(str(error)),
+                            class_otp_screen(str(payload.get("phoneMasked") or "")).keyboard
+                            if resend else class_student_number_screen().keyboard,
+                        )
             elif step == "otp":
                 normalized = text.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"))
                 code = re.sub(r"[^0-9]", "", normalized)
@@ -397,7 +419,7 @@ class DialogAppWorkflows:
                         self.site_api.verify_class_auth_otp(user_id, challenge_ref=str(payload.get("challengeRef") or ""), code=code)
                         self.state.clear_dialog(user_id)
                         self._remove_reply_keyboard(chat_id)
-                        account = self.site_api.account(user_id)
+                        account = self._account_changed(user_id)
                         screen = account_screen(
                             self.site_url, platform=self.platform,
                             linked_user=dict(account.get("user") or {}),
@@ -406,7 +428,7 @@ class DialogAppWorkflows:
                     except (SiteApiError, AttributeError) as error:
                         screen = Screen(frame_error(str(error)), class_otp_screen(str(payload.get("phoneMasked") or "")).keyboard)
             else:
-                screen = Screen(frame_error("یکی از دو روش احراز هویت را با دکمه انتخاب کن."), class_auth_screen().keyboard)
+                screen = Screen(frame_error("یکی از دو روش ورود را با دکمه انتخاب کن."), class_auth_screen().keyboard)
             self.api.send(chat_id, screen.text, screen.keyboard)
             return True
         if self._handle_cart_dialog_message(chat_id, user_id, text, dialog):
@@ -450,7 +472,7 @@ class DialogAppWorkflows:
                         code=code,
                     )
                     self.state.clear_dialog(user_id)
-                    account = self.site_api.account(user_id)
+                    account = self._account_changed(user_id)
                     screen = account_screen(
                         self.site_url,
                         platform=self.platform,
@@ -474,7 +496,7 @@ class DialogAppWorkflows:
             try:
                 self.site_api.request_profile_edit(user_id, field=str(payload.get("field") or ""), value=value)
                 self.state.clear_dialog(user_id)
-                account = self.site_api.account(user_id)
+                account = self._account_changed(user_id)
                 base = account_screen(
                     self.site_url, platform=self.platform,
                     linked_user=dict(account.get("user") or {}),
@@ -494,7 +516,7 @@ class DialogAppWorkflows:
         if dialog.get("kind") in {"identity-claim", "identity-mapping"}:
             self.state.clear_dialog(user_id)
             screen = Screen(
-                frame_error("تأیید و اتصال دستی هویت غیرفعال شده است؛ فقط OTP سایت یا ورود امن سایت پذیرفته می‌شود."),
+                frame_error("اتصال دستی دیگر فعال نیست؛ خود دانشجو با کد پیامکی یا ورود سایت وصل می‌شود."),
                 class_auth_screen().keyboard,
             )
             self.api.send(chat_id, screen.text, screen.keyboard)
@@ -636,7 +658,7 @@ class DialogAppWorkflows:
             screen = (
                 complimentary_access_list_screen(self.state.complimentary_term_access(term), term=term)
                 if revoked is not None
-                else Screen(frame_error("دسترسی رایگان پیدا نشد."), keyboard([button("بازگشت", action=f"term-subscription-admin:{term}")]))
+                else Screen(frame_error("دسترسی رایگان پیدا نشد."), keyboard([button("↩️ بازگشت", action=f"term-subscription-admin:{term}")]))
             )
             self.api.send(chat_id, screen.text, screen.keyboard)
             return True
@@ -691,6 +713,8 @@ class DialogAppWorkflows:
                 if field == "amountRials":
                     tomans = self._parse_tomans(str(value))
                     value = tomans * 10
+                elif field in {"availableFrom", "expiresAt"}:
+                    value = owner_moment_iso(value, end_of_day=field == "expiresAt")
                 elif field in {"capacity", "maxPurchasesPerUser"}:
                     value = self._parse_tomans(str(value))
                 elif field == "audienceUsers":
@@ -745,8 +769,10 @@ class DialogAppWorkflows:
                 if len(parts) != 2:
                     raise ValueError("invalid date range")
                 local_zone = local_now("Asia/Tehran").tzinfo
-                start = datetime.strptime(parts[0], "%Y-%m-%d").replace(tzinfo=local_zone)
-                end = datetime.strptime(parts[1], "%Y-%m-%d").replace(hour=23, minute=59, second=59, tzinfo=local_zone)
+                start = datetime.fromisoformat(owner_moment_iso(parts[0])).replace(tzinfo=local_zone)
+                end = datetime.fromisoformat(owner_moment_iso(parts[1])).replace(
+                    hour=23, minute=59, second=59, tzinfo=local_zone
+                )
                 if start > end:
                     raise ValueError("invalid date range")
                 filters = dict(dialog.get("payload") or {})
@@ -757,7 +783,7 @@ class DialogAppWorkflows:
                 screen = payment_transactions_screen(self._payment_transactions_payload(user_id), filters=filters)
             except (TypeError, ValueError, SiteApiError):
                 screen = Screen(
-                    frame_error("بازه معتبر نیست؛ نمونه: 2026-08-01 | 2026-08-31"),
+                    frame_error("بازه معتبر نیست؛ نمونه: ۱۴۰۵/۰۹/۰۱ | ۱۴۰۵/۰۹/۳۰"),
                     keyboard([button("انصراف", action="payment-transaction-filters")]),
                 )
             self.api.send(chat_id, screen.text, screen.keyboard)
@@ -781,7 +807,7 @@ class DialogAppWorkflows:
                     self.state.clear_dialog(user_id)
                     screen = payment_transaction_detail_screen(updated)
                 except SiteApiError as error:
-                    screen = Screen(frame_error(str(error)), keyboard([button("بازگشت", action=f"payment-transaction:{order_id}")]))
+                    screen = Screen(frame_error(str(error)), keyboard([button("↩️ بازگشت", action=f"payment-transaction:{order_id}")]))
             self.api.send(chat_id, screen.text, screen.keyboard)
             return True
         if user_id != self.owner_id or dialog.get("kind") != "payment-offer":
@@ -794,20 +820,6 @@ class DialogAppWorkflows:
                 self.api.send(
                     chat_id,
                     frame_error("یک فایل، PDF، صوت/ویس، ویدئو، تصویر یا رسانهٔ معتبر تلگرام بفرست."),
-                    payment_offer_wizard_screen("file", payload).keyboard,
-                )
-                return True
-            if (
-                bool(asset.get("isPdf"))
-                and int(asset.get("fileSize") or 0) > int(self.paid_file_pdf_max_bytes)
-            ):
-                limit_mb = max(1, int(self.paid_file_pdf_max_bytes) // (1024 * 1024))
-                self.api.send(
-                    chat_id,
-                    frame_error(
-                        "PDF برای شخصی‌سازی از سقف فعلی بزرگ‌تر است. "
-                        f"حداکثر اندازهٔ PDF این مسیر {to_persian_digits(limit_mb)} مگابایت است."
-                    ),
                     payment_offer_wizard_screen("file", payload).keyboard,
                 )
                 return True
@@ -824,7 +836,10 @@ class DialogAppWorkflows:
             self.state.update_dialog(user_id, step="amount", payload=payload)
             screen = payment_offer_wizard_screen("amount", payload)
         elif step == "custom-amount":
-            amount_tomans = self._parse_tomans(text)
+            try:
+                amount_tomans = self._parse_tomans(text)
+            except ValueError:
+                amount_tomans = 0
             if amount_tomans < 1000 or amount_tomans > 10000000000:
                 self.api.send(chat_id, frame_error("مبلغ باید بین ۱٬۰۰۰ تا ۱۰ میلیارد تومان باشد."), payment_offer_wizard_screen(step, payload).keyboard)
                 return True
@@ -858,7 +873,7 @@ class DialogAppWorkflows:
         except SiteApiError as error:
             screen = Screen(
                 frame_error(str(error)),
-                keyboard([button("🏠 منوی اصلی", action="home")]),
+                keyboard([button("🏠 خانه", action="home")]),
             )
         self.api.send(chat_id, screen.text, screen.keyboard)
         return True

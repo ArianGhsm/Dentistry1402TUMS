@@ -47,7 +47,7 @@ class BookletDeliveryRecoveryTests(unittest.TestCase):
         self._record_old(101, "failed")
         self.assertEqual(
             self.state.failed_protected_media_candidates(),
-            [(101, self.source_id)],
+            [(101, self.source_id, "booklet")],
         )
 
     def test_recent_failure_is_not_replayed_immediately(self) -> None:
@@ -75,48 +75,6 @@ class BookletDeliveryRecoveryTests(unittest.TestCase):
         self.assertEqual(queued, [(105, self.source_id)])
 
 
-class TelegramHttp1UploadTests(unittest.TestCase):
-    def test_http1_upload_keeps_bot_token_off_process_arguments(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "personalized.pdf"
-            path.write_bytes(b"%PDF-1.4\nTEST")
-            api = TelegramBotApi("123:TEST_SECRET", proxy_url="http://127.0.0.1:11082")
-            success = {"ok": True, "result": {"message_id": 55, "document": {"file_id": "cached"}}}
-            try:
-                with patch("dent_bot.api.subprocess.run") as call:
-                    call.return_value = subprocess.CompletedProcess([], 0, json.dumps(success).encode(), b"")
-                    result = api.send_protected_document_curl(101, path, caption="<b>جزوه</b>")
-                self.assertEqual(result["message_id"], 55)
-                cmd = call.call_args.args[0]
-                self.assertIn("--http1.1", cmd)
-                self.assertNotIn("--http2", cmd)
-                self.assertIn("protect_content=true", cmd)
-                self.assertTrue(any("filename=dent1402-personalized.pdf" in arg for arg in cmd))
-                self.assertNotIn("TEST_SECRET", " ".join(cmd))
-                self.assertIn(b"123:TEST_SECRET", call.call_args.kwargs["input"])
-                self.assertIn(b"11082", call.call_args.kwargs["input"])
-            finally:
-                api.close()
-
-    def test_failed_http1_upload_is_not_recorded_as_success(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "test.pdf"
-            path.write_bytes(b"%PDF-1.4")
-            api = TelegramBotApi("123:TEST_SECRET")
-            try:
-                for curl_exit in (28, 92):
-                    with self.subTest(curl_exit=curl_exit):
-                        with patch("dent_bot.api.subprocess.run") as call:
-                            call.return_value = subprocess.CompletedProcess([], curl_exit, b"", b"")
-                            with self.assertRaises(BotApiError) as raised:
-                                api.send_protected_document_curl(101, path)
-                        self.assertTrue(raised.exception.transient)
-                        self.assertIn(f"curl exit {curl_exit}", str(raised.exception))
-            finally:
-                api.close()
-
-
-
 class ProtectedDeliveryErrorCopyTests(unittest.TestCase):
     def test_transient_telegram_upload_failure_does_not_blame_canonical_account(self) -> None:
         failure = BotApiError("Telegram HTTP/2 stream reset", transient=True)
@@ -126,13 +84,14 @@ class ProtectedDeliveryErrorCopyTests(unittest.TestCase):
         self.assertNotIn("مشخصات کامل حساب", text)
         self.assertNotIn("HTTP/2", text)
 
-    def test_nontransient_booklet_failure_keeps_source_or_identity_guidance(self) -> None:
+    def test_nontransient_booklet_failure_asks_to_retry(self) -> None:
         text = _protected_delivery_failure_text("booklet", BotApiError("invalid source"))
-        self.assertIn("فایل منبع", text)
+        self.assertIn("ارسال فایل انجام نشد", text)
+        self.assertNotIn("نسخهٔ شخصی", text)
 
     def test_paid_file_failure_retains_purchase_specific_wording(self) -> None:
         text = _protected_delivery_failure_text("paid_file", BotApiError("down", transient=True))
-        self.assertIn("فایل محافظت‌شده", text)
+        self.assertIn("دوباره دریافت", text)
 
 
 if __name__ == "__main__":

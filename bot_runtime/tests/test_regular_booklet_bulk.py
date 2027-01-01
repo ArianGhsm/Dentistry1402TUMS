@@ -82,8 +82,9 @@ class BulkRegularBookletTests(unittest.TestCase):
         self.app.state = self.state
         self.app.media_dispatcher = Mock()
         self.app.booklet_access_allowed = lambda uid, src: uid == 1
+        self.app._booklet_shown_as_open = lambda uid, src: uid == 1
         self.app._booklet_access_screen = lambda uid: (False, Screen("دسترسی ندارید", {}))
-        self.app._course_dentnote_entries = lambda _cat, _key: [({}, 1)]
+        self.app._course_dentnote_entries = lambda _cat, _key, kind="dentnote": [({}, 1)] if kind == "dentnote" else []
         self.app._ai_bulk_context = lambda *_args, **_kwargs: {
             "published": set(), "owned": set(), "eligible": set(),
         }
@@ -146,7 +147,7 @@ class BulkRegularBookletTests(unittest.TestCase):
         response = self.app._booklet_screen_for_action(
             "booklet-bulk:partial-basics-theory", 1, CATALOG,
         )
-        self.assertIn("در دسترس نیست", response.text)
+        self.assertIn("فعلاً ممکن نیست", response.text)
         self.app.media_dispatcher = Mock()
         self.app.state = SourceState({})
         response = self.app._booklet_screen_for_action(

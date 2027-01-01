@@ -51,7 +51,7 @@ class FakeMediaState:
 
     def protected_media_session_counts_for_tag(self, *, course_tag, term, content_kind):
         assert term == 7
-        if content_kind == "booklet":
+        if content_kind in {"booklet", "fast_review"}:
             return {}
         assert content_kind == "dentnote"
         return {session: len(assets) for (tag, session), assets in self.media.items() if tag == course_tag}
@@ -123,10 +123,9 @@ class DentnoteCourseMenuTests(unittest.TestCase):
             CATALOG, "oral-health-practical-2",
             dentnote_action="booklet-resource:oral-health-practical-2:1:dentnote",
             ai_published_sessions={1, 2}, ai_owned_sessions=set(),
-            highlight_study_packs=True,
         )
         self.assertIn("dentnote", actions(screen)[0])
-        self.assertIn("study-packs", actions(screen)[1])
+        self.assertNotIn("study-packs", str(actions(screen)))
 
 
 if __name__ == "__main__":

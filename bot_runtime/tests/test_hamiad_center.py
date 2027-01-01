@@ -2,6 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 from dent_bot.classops_shell import canonical_home_screen, hamiad_overview_screen, hamiad_courses_screen, hamiad_course_screen, hamiad_tasks_screen, hamiad_assignment_screen
+from dent_bot.hamiad_center import hamiad_center
 from dent_bot.classops_ui import handle_classops_ui_callback
 
 def actions(screen):
@@ -42,8 +43,8 @@ class TestHamiad(unittest.TestCase):
         self.assertIn('آخرین مهلت ارسال', detail)
         self.assertNotIn('CLOSED', detail)
         stale_task = {**task, 'detailStale': True}
-        self.assertIn('ذخیره‌شدهٔ قبلی', str(hamiad_assignment_screen(stale_task).text))
-        self.assertIn('همگام‌سازی جدید انجام نشده', str(hamiad_tasks_screen({'stale': True, 'assignments': [task]}).text))
+        self.assertIn('آخرین اطلاعات ذخیره‌شده', str(hamiad_assignment_screen(stale_task).text))
+        self.assertIn('آخرین اطلاعات ذخیره‌شده', str(hamiad_tasks_screen({'connected': True, 'stale': True, 'assignments': [task]}).text))
 
     @patch('dent_bot.classops_ui._show')
     def test_callbacks_owner_and_nonowner(self, show):
@@ -52,6 +53,8 @@ class TestHamiad(unittest.TestCase):
         def cb(data,uid=7): return {'id':'callback','data':'v1:'+data,'from':{'id':uid},'message':{'chat':{'id':uid,'type':'private'},'message_id':9}}
         for name,action in [('hamiad-center','hamiadDashboardV1'),('hamiad:courses:0','hamiadDashboardV1'),('hamiad:tasks:0','hamiadDashboardV1'),('hamiad:course:9082','hamiadCourseV1')]:
             self.assertTrue(handle_classops_ui_callback(app,cb(name)))
+            self.assertTrue(hamiad_center(app).wait_idle())
+            app._hamiad_center = None
             self.assertEqual(site.calls[-1],action)
         before=len(site.calls)
         self.assertTrue(handle_classops_ui_callback(app,cb('hamiad-center',uid=8)))

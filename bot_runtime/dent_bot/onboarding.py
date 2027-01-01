@@ -18,8 +18,10 @@ RESTART_PROFILE = "✏️ شروع دوباره"
 SHARE_CONTACT = "📱 ارسال شماره موبایل من"
 RESEND_OTP = "ارسال مجدد کد"
 CHANGE_PHONE = "تغییر شماره موبایل"
-CLASS_OTP = "🔐 ورود با کد یک‌بارمصرف سایت"
-CLASS_SITE = "🌐 ورود با نام کاربری و رمز سایت"
+CLASS_OTP = "📱 ورود با کد پیامکی"
+LEGACY_CLASS_OTP = "🔐 ورود با کد یک‌بارمصرف سایت"
+CLASS_SITE = "🌐 ورود از سایت"
+LEGACY_CLASS_SITE = "🌐 ورود با نام کاربری و رمز سایت"
 
 
 _STEP_POSITION = {
@@ -66,15 +68,13 @@ def reply_keyboard(*rows: list[dict | str], placeholder: str = "") -> dict:
 def gateway_screen() -> Screen:
     return Screen(
         "<b><u>👋 خوش آمدی به دنت‌یار</u></b>\n\n"
-        "<b>🔹 ۱. عضو ورودی ۱۴۰۲ هستی؟</b>\n"
-        "مسیر اختصاصی کلاس و اتصال امن حساب سایت را انتخاب کن.\n\n"
-        "<b>🔹 ۲. دانشجوی دانشگاه دیگری هستی؟</b>\n"
-        "ثبت مشخصات عمومی را شروع کن.\n\n"
-        "<blockquote>این مشخصات در تلگرام و بله یکسان می‌ماند.</blockquote>",
+        "✍️ برای ثبت‌نام، دکمهٔ اول را بزن.\n"
+        "👥 اگر ورودی ۱۴۰۲ دندانپزشکی تهران هستی، دکمهٔ دوم را بزن.\n\n"
+        "<blockquote>ثبت‌نامت در تلگرام و بله یکی است.</blockquote>",
         reply_keyboard(
             [START_GENERIC],
             [START_CLASS],
-            placeholder="یکی از دو مسیر را انتخاب کن",
+            placeholder="یکی از دو دکمه را بزن",
         ),
     )
 
@@ -83,19 +83,19 @@ def prompt_screen(step: str, payload: dict, catalog: dict) -> Screen:
     if step == "first-name":
         return Screen(
             f"{_step_title(step, '👤', 'نام', payload)}\n\n"
-            "✨ نامت را همان‌طور که در دانشگاه ثبت شده، بدون نام خانوادگی بفرست.",
+            "نام کوچکت را همان‌طور که در دانشگاه ثبت شده بفرست.",
             reply_keyboard([BACK_STEP, CANCEL], placeholder="مثلاً آرین"),
         )
     if step == "last-name":
         return Screen(
             f"{_step_title(step, '👤', 'نام خانوادگی', payload)}\n\n"
-            "📝 نام خانوادگی‌ات را کامل بفرست.",
+            "نام خانوادگی‌ات را کامل بفرست.",
             reply_keyboard([BACK_STEP, CANCEL], placeholder="نام خانوادگی"),
         )
     if step == "major":
         majors = [str(item) for item in catalog.get("majors", [])]
         return Screen(
-            f"{_step_title(step, '🎓', 'رشته تحصیلی', payload)}\n\n📚 رشته‌ات را از فهرست انتخاب کن.",
+            f"{_step_title(step, '🎓', 'رشته تحصیلی', payload)}\n\nرشته‌ات را از فهرست انتخاب کن.",
             reply_keyboard(*[[item] for item in majors], [BACK_STEP, CANCEL]),
         )
     if step == "province":
@@ -114,7 +114,7 @@ def prompt_screen(step: str, payload: dict, catalog: dict) -> Screen:
             rows.append(nav)
         rows.append([BACK_STEP, CANCEL])
         return Screen(
-            f"{_step_title(step, '📍', 'استان دانشگاه', payload)}\n\n🗺 استان محل دانشگاهت را انتخاب کن.\n"
+            f"{_step_title(step, '📍', 'استان دانشگاه', payload)}\n\nاستان محل دانشگاهت را انتخاب کن.\n"
             f"<blockquote>صفحه {to_persian_digits(page + 1)} از {to_persian_digits(page_count)}</blockquote>",
             reply_keyboard(*rows),
         )
@@ -127,7 +127,7 @@ def prompt_screen(step: str, payload: dict, catalog: dict) -> Screen:
         ]
         return Screen(
             f"{_step_title(step, '🏛', 'دانشگاه یا دانشکده', payload)}\n\n"
-            f"🏫 مرکز محل تحصیل در استان <b>{html.escape(province)}</b> را انتخاب کن.\n"
+            f"دانشگاهت در استان <b>{html.escape(province)}</b> را انتخاب کن.\n"
             "<blockquote>دانشگاه‌های علوم پزشکی دولتی و واحدهای علوم پزشکی دانشگاه آزاد در همین فهرست‌اند.</blockquote>",
             reply_keyboard(*[[item] for item in institutions], [BACK_STEP, CANCEL]),
         )
@@ -136,16 +136,16 @@ def prompt_screen(step: str, payload: dict, catalog: dict) -> Screen:
         rows = [choices[index:index + 4] for index in range(0, len(choices), 4)]
         rows.append([BACK_STEP, CANCEL])
         return Screen(
-            f"{_step_title(step, '📅', 'سال ورود', payload)}\n\n🎓 سال ورودت به دانشگاه را انتخاب کن.",
+            f"{_step_title(step, '📅', 'سال ورود', payload)}\n\nسال ورودت به دانشگاه را انتخاب کن.",
             reply_keyboard(*rows),
         )
     if step == "entry-term":
         choices = [str(item) for item in catalog.get("entryTerms", [])]
         is_azad = str(payload.get("institutionSystem") or "") == "azad"
         explanation = (
-            "🗓 برای دانشگاه آزاد، نوع پذیرش فقط با نیمسال اول یا دوم ثبت می‌شود."
+            "برای دانشگاه آزاد، نوع پذیرش فقط با نیمسال اول یا دوم ثبت می‌شود."
             if is_azad else
-            "🗓 نیمسال ورودی‌ات را انتخاب کن."
+            "نیمسال ورودی‌ات را انتخاب کن."
         )
         return Screen(
             f"{_step_title(step, '🗓', 'نیمسال ورودی', payload)}\n\n{explanation}",
@@ -154,13 +154,13 @@ def prompt_screen(step: str, payload: dict, catalog: dict) -> Screen:
     if step == "course-type":
         choices = [str(item) for item in catalog.get("courseTypes", [])]
         return Screen(
-            f"{_step_title(step, '🏷', 'نوع دوره', payload)}\n\n🏷 نوع پذیرشت را انتخاب کن.",
+            f"{_step_title(step, '🏷', 'نوع دوره', payload)}\n\nنوع پذیرشت را انتخاب کن.",
             reply_keyboard(*[[item] for item in choices], [BACK_STEP, CANCEL]),
         )
     if step == "student-number":
         return Screen(
             f"{_step_title(step, '🪪', 'شماره دانشجویی', payload)}\n\n"
-            "🪪 اگر شماره دانشجویی داری آن را بفرست؛ این مرحله اختیاری است.",
+            "شماره دانشجویی‌ات را بفرست. اگر نداری، دکمهٔ پایین را بزن.",
             reply_keyboard([SKIP_STUDENT_NUMBER], [BACK_STEP, CANCEL], placeholder="شماره دانشجویی"),
         )
     if step == "review":
@@ -173,13 +173,13 @@ def prompt_screen(step: str, payload: dict, catalog: dict) -> Screen:
             f"سال ورود: {html.escape(str(payload.get('entryYear') or ''))}\n"
             f"نوع پذیرش: {html.escape(str(payload.get('admissionType') or ''))}\n"
             f"شماره دانشجویی: <code>{student_number}</code>\n\n"
-            "<blockquote>شماره موبایل در مرحله بعد و به‌عنوان آخرین داده دریافت می‌شود.</blockquote>"
+            "<blockquote>اگر درست است تأیید کن؛ مرحلهٔ بعد فقط شماره موبایل است.</blockquote>"
         )
         return Screen(text, reply_keyboard([CONFIRM_PROFILE], [BACK_STEP, CANCEL], [RESTART_PROFILE]))
     if step == "contact":
         return Screen(
             f"{_step_title(step, '📱', 'شماره موبایل', payload)}\n\n"
-            "برای تأیید مالکیت شماره، فقط دکمه زیر را بزن و Contact خودت را ارسال کن.\n\n"
+            "دکمهٔ «ارسال شماره موبایل من» را بزن. لازم نیست چیزی تایپ کنی.\n\n"
             "<blockquote>🔒 شمارهٔ شما کاملاً محفوظ است و نزد ما می‌ماند؛ فقط برای جلوگیری از ورود هوش مصنوعی و ربات‌ها و برای احراز هویت واقعی شما استفاده می‌شود.</blockquote>",
             reply_keyboard([{"text": SHARE_CONTACT, "request_contact": True}], [BACK_STEP, CANCEL]),
         )
@@ -188,7 +188,7 @@ def prompt_screen(step: str, payload: dict, catalog: dict) -> Screen:
         return Screen(
             f"{_step_title(step, '🔐', 'کد تأیید', payload)}\n\n"
             f"کد پیامک‌شده به <code>{masked}</code> را بفرست.\n"
-            "<blockquote>کد کوتاه‌عمر و یک‌بارمصرف است و در ربات ذخیره نمی‌شود.</blockquote>",
+            "<blockquote>اگر پیامک نرسید، «ارسال مجدد کد» را بزن.</blockquote>",
             reply_keyboard([RESEND_OTP], [CHANGE_PHONE], [BACK_STEP, CANCEL], placeholder="کد ۶ رقمی"),
         )
     return gateway_screen()
@@ -197,14 +197,14 @@ def prompt_screen(step: str, payload: dict, catalog: dict) -> Screen:
 def success_screen(profile: dict) -> Screen:
     student_number = html.escape(str(profile.get("studentNumber") or "ثبت نشده"))
     return Screen(
-        "<b><u>✅ مشخصات تأیید و ذخیره شد</u></b>\n\n"
+        "<b><u>✅ ثبت‌نامت کامل شد</u></b>\n\n"
         f"{html.escape(str(profile.get('firstName') or ''))} {html.escape(str(profile.get('lastName') or ''))}\n"
         f"{html.escape(str(profile.get('major') or ''))} · {html.escape(str(profile.get('institution') or ''))}\n"
         f"ورودی {html.escape(str(profile.get('entryYear') or 'ثبت نشده'))}\n"
         f"{html.escape(str(profile.get('admissionType') or ''))}\n"
         f"شماره دانشجویی: <code>{student_number}</code>\n"
         f"موبایل: <code>{html.escape(str(profile.get('phoneMasked') or ''))}</code>\n\n"
-        "<blockquote>همین پروفایل پس از تأیید همان شماره در ربات دیگر نیز همگام می‌شود. منوی عمومی باز است؛ اطلاعات خصوصی همچنان به اتصال حساب سایت نیاز دارد.</blockquote>",
+        "<blockquote>برای دیدن نمره‌ها و جزوات، از «حساب من» به حساب سایت وصل شو.</blockquote>",
         {
             "inline_keyboard": [[{
                 "text": "🏠 ورود به دنت‌یار",
@@ -217,28 +217,25 @@ def success_screen(profile: dict) -> Screen:
 
 def class_auth_screen() -> Screen:
     return Screen(
-        "<b><u>🪪 احراز هویت ورودی ۱۴۰۲</u></b>\n\n"
-        "<b>🔹 ۱. کد یک‌بارمصرف سایت</b>\n"
-        "کد به همان شمارهٔ تأییدشدهٔ حساب سایت ارسال می‌شود.\n\n"
-        "<b>🔹 ۲. ورود امن در سایت</b>\n"
-        "صفحهٔ سایت باز می‌شود؛ وارد شو، اتصال را تأیید کن و بعد به ربات برگرد.\n\n"
-        "<blockquote>تأیید دستی و تطبیق نام غیرفعال است.</blockquote>",
+        "<b><u>🪪 ورود دانشجوی ورودی ۱۴۰۲</u></b>\n\n"
+        "<b>📱 کد پیامکی:</b> کد به شماره‌ای می‌آید که در سایت ثبت کرده‌ای.\n"
+        "<b>🌐 از سایت:</b> در سایت وارد شو، اتصال را تأیید کن و به ربات برگرد.",
         reply_keyboard([CLASS_OTP], [CLASS_SITE], [BACK_STEP, CANCEL]),
     )
 
 
 def class_student_number_screen() -> Screen:
     return Screen(
-        "<b><u>🪪 شماره دانشجویی حساب سایت</u></b>\n\n"
-        "شماره دانشجویی خودت را بفرست تا کد به شمارهٔ OTP همان حساب ارسال شود.",
+        "<b><u>🪪 شماره دانشجویی</u></b>\n\n"
+        "شماره دانشجویی‌ات را بفرست تا کد به موبایل ثبت‌شده در سایت پیامک شود.",
         reply_keyboard([BACK_STEP, CANCEL], placeholder="شماره دانشجویی"),
     )
 
 
 def class_otp_screen(masked_phone: str) -> Screen:
     return Screen(
-        f"<b><u>🔐 کد ورود سایت</u></b>\n\n"
+        f"<b><u>🔐 کد پیامکی</u></b>\n\n"
         f"کد ۶ رقمی ارسال‌شده به <code>{html.escape(masked_phone)}</code> را بفرست.\n"
-        "<blockquote>کد در ربات ذخیره نمی‌شود و فقط همین اتصال را تأیید می‌کند.</blockquote>",
-        reply_keyboard([BACK_STEP, CANCEL], placeholder="کد ۶ رقمی"),
+        "<blockquote>اگر پیامک نرسید، «ارسال مجدد کد» را بزن.</blockquote>",
+        reply_keyboard([RESEND_OTP], [BACK_STEP, CANCEL], placeholder="کد ۶ رقمی"),
     )

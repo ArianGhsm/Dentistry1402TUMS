@@ -45,18 +45,6 @@ class BotSettings:
     booklet_media_workers: int
     booklet_media_queue_size: int
     booklet_access_mode: str
-    booklet_forwardable_student_number: str
-    booklet_fingerprint_key: bytes
-    booklet_watermark_font: Path
-    booklet_temp_root: Path
-    booklet_qpdf_binary: str
-    booklet_max_download_bytes: int
-    booklet_pdf_normalizer: str
-    booklet_raster_dpi: int
-    booklet_raster_jpeg_quality: int
-    booklet_max_output_bytes: int
-    booklet_processing_timeout_seconds: int
-    booklet_orphan_max_age_seconds: int
     booklet_rate_window_seconds: int
     booklet_rate_max_requests: int
     booklet_same_document_cooldown_seconds: int
@@ -107,45 +95,6 @@ def load_optional_relay_secret() -> str:
     return raw
 
 
-def bundled_booklet_watermark_font() -> Path:
-    return Path(__file__).resolve().parent / "assets" / "fonts" / "B_Nazanin_Bold.ttf"
-
-
-def resolve_booklet_watermark_font() -> Path:
-    bundled = bundled_booklet_watermark_font()
-    configured_raw = os.getenv("DENT_BOT_BOOKLET_WATERMARK_FONT", "").strip()
-    if not configured_raw:
-        return bundled
-    configured = Path(configured_raw)
-    if configured.is_file() and os.access(configured, os.R_OK):
-        return configured
-    if bundled.is_file() and os.access(bundled, os.R_OK):
-        return bundled
-    return configured
-
-
-def load_booklet_fingerprint_key(*, required: bool = True) -> bytes:
-    raw = os.getenv("DENT_BOT_BOOKLET_FINGERPRINT_KEY", "").strip()
-    if not raw:
-        if not required:
-            return b""
-        raise ValueError("Booklet fingerprint key is not configured")
-    decoded = b""
-    if len(raw) == 64:
-        try:
-            decoded = bytes.fromhex(raw)
-        except ValueError:
-            decoded = b""
-    if not decoded:
-        try:
-            decoded = base64.urlsafe_b64decode(raw + "=" * ((4 - len(raw) % 4) % 4))
-        except (ValueError, TypeError):
-            decoded = b""
-    if len(decoded) < 32:
-        raise ValueError("Booklet fingerprint key must contain at least 32 random bytes")
-    return decoded[:32]
-
-
 def validate_site_api_url(value: str) -> str:
     parsed = urlsplit(value)
     if parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password:
@@ -190,15 +139,6 @@ def load_settings() -> BotSettings:
         and booklet_source_channel_id == power_source_channel_id
     ):
         raise ValueError("Protected and power source channels must be distinct")
-    booklet_pdf_normalizer = os.getenv("DENT_BOT_BOOKLET_PDF_NORMALIZER", "none").strip().lower()
-    if booklet_pdf_normalizer not in {"none", "pikepdf"}:
-        raise ValueError("Unsupported booklet PDF normalizer")
-    forwardable_student_number = os.getenv("DENT_BOT_BOOKLET_FORWARDABLE_STUDENT_NUMBER", "").strip()
-    if forwardable_student_number and (
-        len(forwardable_student_number) != 11 or not forwardable_student_number.isascii()
-        or not forwardable_student_number.isdigit()
-    ):
-        raise ValueError("Forwardable booklet student number must be one 11-digit canonical ID")
     return BotSettings(
         token=token,
         bot_username=os.getenv("DENT_BOT_EXPECTED_USERNAME", "Dent1402Bot").strip().lstrip("@") or "Dent1402Bot",
@@ -252,35 +192,6 @@ def load_settings() -> BotSettings:
         booklet_media_workers=min(8, max(1, int(os.getenv("DENT_BOT_BOOKLET_MEDIA_WORKERS", "1")))),
         booklet_media_queue_size=min(500, max(20, int(os.getenv("DENT_BOT_BOOKLET_MEDIA_QUEUE_SIZE", "100")))),
         booklet_access_mode=booklet_access_mode,
-        booklet_forwardable_student_number=forwardable_student_number,
-        # Telegram can now watermark paid-file PDFs even when the private booklet source channel
-        # is disabled, so the fingerprint key is a runtime invariant for Telegram.
-        booklet_fingerprint_key=load_booklet_fingerprint_key(required=True),
-        booklet_watermark_font=resolve_booklet_watermark_font(),
-        booklet_temp_root=Path(os.getenv(
-            "DENT_BOT_BOOKLET_TEMP_ROOT",
-            "/var/lib/integrated-dent/dent-bot/tmp/booklets",
-        )),
-        booklet_qpdf_binary=os.getenv("DENT_BOT_BOOKLET_QPDF_BINARY", "qpdf").strip() or "qpdf",
-        booklet_max_download_bytes=min(
-            20 * 1024 * 1024,
-            max(1024 * 1024, int(os.getenv("DENT_BOT_BOOKLET_MAX_DOWNLOAD_BYTES", str(20 * 1024 * 1024)))),
-        ),
-        booklet_pdf_normalizer=booklet_pdf_normalizer,
-        booklet_raster_dpi=min(220, max(144, int(os.getenv("DENT_BOT_BOOKLET_RASTER_DPI", "180")))),
-        booklet_raster_jpeg_quality=min(
-            94, max(72, int(os.getenv("DENT_BOT_BOOKLET_RASTER_JPEG_QUALITY", "88")))
-        ),
-        booklet_max_output_bytes=min(
-            49 * 1024 * 1024,
-            max(5 * 1024 * 1024, int(os.getenv("DENT_BOT_BOOKLET_MAX_OUTPUT_BYTES", str(49 * 1024 * 1024)))),
-        ),
-        booklet_processing_timeout_seconds=min(
-            900, max(30, int(os.getenv("DENT_BOT_BOOKLET_PROCESSING_TIMEOUT_SECONDS", "300")))
-        ),
-        booklet_orphan_max_age_seconds=min(
-            86400, max(600, int(os.getenv("DENT_BOT_BOOKLET_ORPHAN_MAX_AGE_SECONDS", "3600")))
-        ),
         booklet_rate_window_seconds=min(
             3600, max(30, int(os.getenv("DENT_BOT_BOOKLET_RATE_WINDOW_SECONDS", "60")))
         ),

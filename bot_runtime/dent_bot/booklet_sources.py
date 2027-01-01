@@ -13,6 +13,7 @@ PRIVATE_SOURCE_CONTENT_KINDS: FrozenSet[str] = frozenset({
     AI_BOOKLET_CONTENT_KIND,
     "dentnote",
     "flashcard",
+    "fast_review",
 })
 POWER_SOURCE_CONTENT_KINDS: FrozenSet[str] = frozenset({"power"})
 

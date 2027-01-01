@@ -8,7 +8,6 @@ from dent_bot.api import TelegramBotApi
 from dent_bot.app import DentBotApp
 from dent_bot.paid_files import extract_paid_file_source
 from dent_bot.protected_media import ProtectedMediaDispatcher
-from dent_bot.site_api import SiteApiError
 from dent_bot.state import BotState
 from dent_bot.ui import payment_confirm_screen, payment_status_screen
 
@@ -49,18 +48,12 @@ class ApiStub:
 
 
 class SiteStub:
-    def __init__(self, *, paid_refs: set[str] | None = None, watermark_ready: bool = True) -> None:
+    def __init__(self, *, paid_refs: set[str] | None = None) -> None:
         self.paid_refs = set(paid_refs or ())
-        self.watermark_ready = bool(watermark_ready)
         self.create_calls: list[dict] = []
 
     def account(self, user_id):
         return linked_account(str(40211272000 + int(user_id)))
-
-    def booklet_watermark_identity(self, _user_id):
-        if not self.watermark_ready:
-            raise SiteApiError("هویت کامل نیست.", code="BOOKLET_IDENTITY_INCOMPLETE")
-        return {"success": True, "identity": {"fullName": "کاربر تست"}}
 
     def payment_product_states(self, _user_id, refs):
         return {
@@ -321,7 +314,7 @@ class PaidFileSalesTests(unittest.TestCase):
             finally:
                 state.close()
 
-    def test_pdf_purchase_is_blocked_before_gateway_when_watermark_identity_is_incomplete(self) -> None:
+    def test_pdf_purchase_needs_no_extra_identity_prerequisite(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             state = BotState(Path(directory) / "state.sqlite3")
             try:
@@ -342,7 +335,7 @@ class PaidFileSalesTests(unittest.TestCase):
                     },
                 )
                 api = ApiStub()
-                site = SiteStub(watermark_ready=False)
+                site = SiteStub()
                 app = DentBotApp(
                     api,
                     state,
@@ -351,10 +344,8 @@ class PaidFileSalesTests(unittest.TestCase):
                     site_api=site,
                     platform="telegram",
                 )
-                app.handle(callback(20, f"payment-create:{item['ref']}"))
-                self.assertEqual(site.create_calls, [])
-                self.assertIn("کد ملی", api.edited[-1][2])
-                self.assertIn("موبایل تأییدشده", api.edited[-1][2])
+                self.assertIsNone(app._paid_file_purchase_blocker(20, item))
+                self.assertFalse(hasattr(site, "booklet_watermark_identity"))
             finally:
                 state.close()
 
@@ -478,7 +469,6 @@ class PaidFileSalesTests(unittest.TestCase):
                     api=api,
                     state=state,
                     authorize=lambda _user, _source: True,
-                    temp_root=Path(directory) / "jobs",
                     workers=1,
                     max_queue=4,
                 )

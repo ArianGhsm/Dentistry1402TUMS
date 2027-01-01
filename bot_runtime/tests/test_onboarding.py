@@ -76,7 +76,8 @@ class OnboardingSite:
     def onboarding_catalog(self, _user_id):
         return dict(CATALOG)
 
-    def request_onboarding_otp(self, user_id, *, profile, phone_number):
+    def request_onboarding_otp(self, user_id, *, profile, phone_number, contact_verified=False):
+        self.contact_verified = contact_verified
         self.requested.append((user_id, dict(profile), phone_number))
         return {"success": True, "challengeRef": "challenge_abcdefghijklmnopqrstuvwxyz", "phoneMasked": "09*****0305"}
 
@@ -354,7 +355,7 @@ class OnboardingTests(unittest.TestCase):
             )
             try:
                 app.handle(message(20, "/start"))
-                self.assertIn("بررسی عضویت فعلاً", api.sent[-1][1])
+                self.assertIn("تلگرام الان جواب نداد", api.sent[-1][1])
                 self.assertNotIn("must not leak", api.sent[-1][1])
             finally:
                 state.close()
@@ -444,7 +445,7 @@ class OnboardingTests(unittest.TestCase):
 
     def test_generic_profile_with_canonical_class_number_redirects_to_secure_site_link(self) -> None:
         class CanonicalClassSite(OnboardingSite):
-            def request_onboarding_otp(self, user_id, *, profile, phone_number):
+            def request_onboarding_otp(self, user_id, *, profile, phone_number, contact_verified=False):
                 raise SiteApiError(
                     "این شماره دانشجویی متعلق به حساب ورودی ۱۴۰۲ است.",
                     code="CLASS_MEMBER_CANONICAL_LINK_REQUIRED",
@@ -510,6 +511,36 @@ class OnboardingTests(unittest.TestCase):
                 finally:
                     state.close()
 
+    def test_foreign_number_finishes_without_a_code_on_telegram_only(self) -> None:
+        class ForeignSite(OnboardingSite):
+            def request_onboarding_otp(self, user_id, *, profile, phone_number, contact_verified=False):
+                self.contact_verified = contact_verified
+                if not contact_verified:
+                    raise SiteApiError("شماره موبایل معتبر نیست.", status=422)
+                return {"success": True, "complete": True, "otpRequired": False,
+                        "profile": {**profile, "phoneMasked": "+96170***56"}}
+
+        for platform in ("telegram", "bale"):
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as directory:
+                state = BotState(Path(directory) / "state.sqlite3")
+                api = FakeApi()
+                site = ForeignSite()
+                app = DentBotApp(api, state, owner_id=10, site_url="https://example.test",
+                                 site_api=site, platform=platform)
+                try:
+                    state.start_dialog(20, "onboarding-v1", "contact", {"firstName": "فاطمه", "lastName": "آزمایشی"})
+                    app.handle(message(20, contact={"phone_number": "+96170123456", "user_id": 20}))
+                    if platform == "telegram":
+                        self.assertIs(site.contact_verified, True)
+                        self.assertIsNone(state.dialog(20))
+                        self.assertEqual(api.removed, [20])
+                        self.assertIn("ثبت‌نامت کامل شد", api.sent[-1][1])
+                    else:
+                        self.assertIs(site.contact_verified, False)
+                        self.assertEqual(state.dialog(20)["step"], "contact")
+                finally:
+                    state.close()
+
     def test_telegram_rejects_a_foreign_contact(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             state = BotState(Path(directory) / "state.sqlite3")
@@ -525,7 +556,7 @@ class OnboardingTests(unittest.TestCase):
                 app.handle(message(20, contact={"phone_number": "+989001112233", "user_id": 21}))
                 self.assertEqual(site.requested, [])
                 self.assertEqual(state.dialog(20)["step"], "contact")
-                self.assertIn("همین حساب", api.sent[-1][1])
+                self.assertIn("شمارهٔ خودت نیست", api.sent[-1][1])
             finally:
                 state.close()
 
@@ -657,7 +688,7 @@ class OnboardingTests(unittest.TestCase):
                 app.handle(message(20, START_CLASS))
                 app.handle(message(20, CANCEL))
                 app.handle(message(20, "/menu"))
-                self.assertIn("هیچ بخشی باز نشد", api.sent[-1][1])
+                self.assertIn("ارتباط با سایت برقرار نشد", api.sent[-1][1])
                 self.assertNotIn("دنت‌یار | ورودی", api.sent[-1][1])
             finally:
                 state.close()
@@ -772,7 +803,7 @@ class OnboardingTests(unittest.TestCase):
             app = DentBotApp(api, state, owner_id=10, site_url="https://example.test", site_api=DisconnectedClassSite())
             try:
                 app.handle(message(20, "/menu"))
-                self.assertIn("اتصال حساب کلاس کامل نیست", api.sent[-1][1])
+                self.assertIn("اتصال حسابت به سایت کامل نیست", api.sent[-1][1])
                 self.assertEqual(CLASS_OTP, api.sent[-1][2]["keyboard"][0][0]["text"])
                 self.assertEqual(state.dialog(20)["kind"], "class-auth-v1")
                 app.handle(message(20, CLASS_OTP))
@@ -780,10 +811,10 @@ class OnboardingTests(unittest.TestCase):
                 app.handle(message(20, BACK_STEP))
                 app.handle(message(20, START_GENERIC))
                 self.assertEqual(state.dialog(20)["kind"], "class-auth-v1")
-                self.assertIn("یکی از دو روش احراز هویت", api.sent[-1][1])
+                self.assertIn("یکی از دو روش ورود", api.sent[-1][1])
                 offers_before = {item["ref"] for item in state.payment_offers()}
                 app.handle(message(10, "/product"))
-                self.assertIn("اتصال حساب کلاس کامل نیست", api.sent[-1][1])
+                self.assertIn("اتصال حسابت به سایت کامل نیست", api.sent[-1][1])
                 self.assertEqual(state.dialog(10)["kind"], "class-auth-v1")
                 self.assertEqual({item["ref"] for item in state.payment_offers()}, offers_before)
             finally:
@@ -815,12 +846,12 @@ class OnboardingTests(unittest.TestCase):
                 try:
                     app.handle(message(20, START_CLASS))
                     self.assertEqual(state.dialog(20)["kind"], "class-auth-v1")
-                    self.assertIn("احراز هویت ورودی ۱۴۰۲", api.sent[-1][1])
+                    self.assertIn("ورود دانشجوی ورودی ۱۴۰۲", api.sent[-1][1])
                     self.assertNotIn("دنت‌یار | ورودی", api.sent[-1][1])
                     app.handle(message(20, CANCEL))
                     app.handle(message(20, "/menu"))
                     self.assertEqual(state.dialog(20)["kind"], "class-auth-v1")
-                    self.assertIn("اتصال حساب کلاس کامل نیست", api.sent[-1][1])
+                    self.assertIn("اتصال حسابت به سایت کامل نیست", api.sent[-1][1])
                     self.assertNotIn("دنت‌یار | ورودی", api.sent[-1][1])
                 finally:
                     state.close()

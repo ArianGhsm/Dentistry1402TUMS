@@ -3,6 +3,7 @@ from __future__ import annotations
 import sqlite3
 import threading
 import secrets
+import time
 import json
 import hashlib
 import re
@@ -332,6 +333,9 @@ CREATE INDEX IF NOT EXISTS idx_daily_content_digest_delivery_status
     ON daily_content_digest_deliveries(digest_date, platform, status);
 """
 
+# A file that failed this many times is given up on (see failed_protected_media_candidates).
+MAX_DELIVERY_ATTEMPTS = 12
+
 PAYMENT_OFFER_COLUMNS = (
     "id,ref,share_token,title,description,amount_rials,status,audience_json,available_from,"
     "expires_at,capacity,max_per_user,fulfillment_json,version,created_at,updated_at,allow_multiple"
@@ -431,7 +435,7 @@ def _migrate_protected_media_schema(connection: sqlite3.Connection) -> None:
     ).fetchone()
     current_sql = str(row[0] or "") if row else ""
     target_unique = "UNIQUE(source_chat_id, source_message_id, content_kind, course_code, session_no)"
-    if row is None or ("ai_booklet" in current_sql and "dentnote" in current_sql and "flashcard" in current_sql and target_unique in current_sql):
+    if row is None or ("ai_booklet" in current_sql and "dentnote" in current_sql and "flashcard" in current_sql and "fast_review" in current_sql and target_unique in current_sql):
         return
     connection.execute("BEGIN IMMEDIATE")
     try:
@@ -450,7 +454,7 @@ def _migrate_protected_media_schema(connection: sqlite3.Connection) -> None:
             "term INTEGER NOT NULL CHECK(term BETWEEN 1 AND 12),"
             "session_no INTEGER NOT NULL CHECK(session_no BETWEEN 1 AND 40),"
             "content_kind TEXT NOT NULL CHECK(content_kind IN "
-            "('voice','power','booklet','reference','ai_booklet','dentnote','flashcard')),"
+            "('voice','power','booklet','reference','ai_booklet','dentnote','flashcard','fast_review')),"
             "telegram_method TEXT NOT NULL CHECK(telegram_method IN "
             "('sendDocument','sendAudio','sendVoice')),"
             "file_id TEXT NOT NULL DEFAULT '',"
@@ -483,6 +487,23 @@ def _migrate_protected_media_schema(connection: sqlite3.Connection) -> None:
         raise
 
 
+def _migrate_delivery_schema(connection: sqlite3.Connection) -> None:
+    columns = {str(row[1]) for row in connection.execute("PRAGMA table_info(protected_media_deliveries)")}
+    if "source_type" not in columns:
+        connection.execute(
+            "ALTER TABLE protected_media_deliveries ADD COLUMN source_type TEXT NOT NULL DEFAULT 'booklet'"
+        )
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_protected_media_deliveries_target "
+        "ON protected_media_deliveries(user_id, source_id, source_type, id)"
+    )
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_protected_media_tag "
+        "ON protected_media_sources(course_tag, term, content_kind, session_no, active)"
+    )
+    connection.commit()
+
+
 class BotState:
     def __init__(self, path: Path, *, payment_offers_path: Path | None = None) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -490,6 +511,10 @@ class BotState:
         self.connection = sqlite3.connect(path, timeout=10, check_same_thread=False)
         self.connection.execute("PRAGMA journal_mode=WAL")
         self.connection.execute("PRAGMA busy_timeout=10000")
+        # Private per-platform state only. The shared payment database keeps the
+        # default (FULL) durability.
+        if payment_offers_path is not None and payment_offers_path != path:
+            self.connection.execute("PRAGMA synchronous=NORMAL")
         self.connection.executescript(
             """
             CREATE TABLE IF NOT EXISTS runtime_state (
@@ -534,6 +559,12 @@ class BotState:
                 expires_at TEXT NOT NULL,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
+            CREATE TABLE IF NOT EXISTS payment_links (
+                order_token TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL,
+                url TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS bot_dialogs (
                 user_id INTEGER PRIMARY KEY,
                 kind TEXT NOT NULL,
@@ -566,7 +597,7 @@ class BotState:
                 course_tag TEXT NOT NULL,
                 term INTEGER NOT NULL CHECK(term BETWEEN 1 AND 12),
                 session_no INTEGER NOT NULL CHECK(session_no BETWEEN 1 AND 40),
-                content_kind TEXT NOT NULL CHECK(content_kind IN ('voice','power','booklet','reference','ai_booklet','dentnote','flashcard')),
+                content_kind TEXT NOT NULL CHECK(content_kind IN ('voice','power','booklet','reference','ai_booklet','dentnote','flashcard','fast_review')),
                 telegram_method TEXT NOT NULL CHECK(telegram_method IN ('sendDocument','sendAudio','sendVoice')),
                 file_id TEXT NOT NULL DEFAULT '',
                 file_unique_id TEXT NOT NULL DEFAULT '',
@@ -625,12 +656,14 @@ class BotState:
                 source_id INTEGER NOT NULL,
                 status TEXT NOT NULL CHECK(status IN ('sent','failed','denied')),
                 message_id INTEGER NOT NULL DEFAULT 0,
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                source_type TEXT NOT NULL DEFAULT 'booklet'
             );
             """
         )
         self.connection.commit()
         _migrate_protected_media_schema(self.connection)
+        _migrate_delivery_schema(self.connection)
         _migrate_payment_schema(self.connection)
         _migrate_ai_booklet_pricing_schema(self.connection)
         self._payment_connection_owned = payment_offers_path is not None and payment_offers_path != path
@@ -645,6 +678,28 @@ class BotState:
         else:
             self.payment_connection = self.connection
         self._ensure_default_term_access_policy()
+        self._separate_legacy_paid_file_deliveries()
+
+    def _separate_legacy_paid_file_deliveries(self) -> None:
+        """Old failed rows never said which table source_id came from.
+
+        Paid files and booklets have independent ids, so an ambiguous old
+        failure must not be replayed as a (possibly different) booklet.
+        """
+        marker = "delivery_source_type_migrated"
+        with self._lock:
+            if self.runtime_value(marker):
+                return
+            asset_ids = [
+                int(row[0]) for row in self.payment_connection.execute("SELECT id FROM paid_file_assets").fetchall()
+            ]
+            self.connection.executemany(
+                "UPDATE protected_media_deliveries SET source_type='unknown' "
+                "WHERE source_id=? AND source_type='booklet' AND status='failed'",
+                [(asset_id,) for asset_id in asset_ids],
+            )
+            self.connection.commit()
+            self.set_runtime_value(marker, "1")
 
     @staticmethod
     def _offer_payload(row: tuple | None) -> dict | None:
@@ -1357,6 +1412,13 @@ class BotState:
         current = now or datetime.now(timezone.utc)
         threshold = utc_iso(current)
         with self._lock:
+            # Runs on every access check: take the shared write lock only when
+            # something really expired.
+            if self.payment_connection.execute(
+                "SELECT 1 FROM term_access_entitlements WHERE status='active' AND expires_at!='' "
+                "AND expires_at<=? LIMIT 1", (threshold,),
+            ).fetchone() is None:
+                return 0
             try:
                 self.payment_connection.execute("BEGIN IMMEDIATE")
                 rows = self.payment_connection.execute(
@@ -1457,6 +1519,23 @@ class BotState:
         expires = utc_iso(period.expires_at)
         marker = "booklet-system:auto-monthly"
         with self._lock:
+            # Called on every booklet tap; an unchanged active grant needs no write.
+            current_grant = self._term_entitlement_payload(self.payment_connection.execute(
+                "SELECT id,subject_key,student_number,display_name,term,access_type,billing_period,status,granted_at,"
+                "expires_at,granted_by,granted_by_platform,payment_order_token,payment_order_ref,revoked_at,revoked_by,"
+                "revoked_by_platform,note,created_at,updated_at FROM term_access_entitlements WHERE subject_key=? "
+                "AND term=? AND access_type='complimentary' AND billing_period=?",
+                (identity.subject_key, int(term), period.key),
+            ).fetchone())
+            if (
+                current_grant is not None
+                and current_grant.get("status") == "active"
+                and current_grant.get("expiresAt") == expires
+                and current_grant.get("studentNumber") == identity.student_number
+                and current_grant.get("displayName") == identity.display_name
+                and current_grant.get("note") == marker
+            ):
+                return current_grant
             try:
                 self.payment_connection.execute("BEGIN IMMEDIATE")
                 previous = self.payment_connection.execute(
@@ -1537,6 +1616,13 @@ class BotState:
             return False
         period = billing_period_for(term, current)
         with self._lock:
+            if self.payment_connection.execute(
+                "SELECT 1 FROM term_access_entitlements WHERE subject_key=? AND term=? "
+                "AND access_type='complimentary' AND billing_period=? AND status='active' "
+                "AND note LIKE 'booklet-system:auto-monthly%' LIMIT 1",
+                (identity.subject_key, int(term), period.key),
+            ).fetchone() is None:
+                return False
             try:
                 self.payment_connection.execute("BEGIN IMMEDIATE")
                 row = self.payment_connection.execute(
@@ -2104,7 +2190,7 @@ class BotState:
                 source = self.connection.execute(
                     "SELECT id FROM protected_media_sources WHERE source_chat_id=? "
                     "AND source_message_id=? AND file_id=? AND file_unique_id=? "
-                    "AND content_kind IN ('dentnote','flashcard') AND active=1 LIMIT 1",
+                    "AND content_kind IN ('dentnote','flashcard','fast_review') AND active=1 LIMIT 1",
                     (normalized_asset["sourceChatId"], normalized_asset["sourceMessageId"],
                      normalized_asset["fileId"], normalized_asset["fileUniqueId"]),
                 ).fetchone()
@@ -2117,7 +2203,7 @@ class BotState:
                 "kind": "paid_file",
                 "assetRef": asset_ref,
                 "action": f"paid-file-get:{asset_ref}",
-                "text": "فایل خریداری‌شده از داخل ربات تلگرام به‌صورت محافظت‌شده صادر می‌شود.",
+                "text": "فایل را همین‌جا در ربات تلگرام دریافت می‌کنی.",
                 "fileName": normalized_asset["fileName"],
                 "mediaLabel": normalized_asset["mediaLabel"],
             }
@@ -2193,7 +2279,27 @@ class BotState:
                 "FROM paid_file_assets WHERE file_unique_id=? AND active=1",
                 (unique_id,),
             ).fetchall()
+        if len(rows) > 1:
+            # The owner sold this file again after archiving the first sale: the
+            # asset that still has an open sale is the product.
+            sellable = self._assets_with_open_sale({str(row[1]) for row in rows})
+            rows = [row for row in rows if str(row[1]) in sellable]
         return self._paid_file_asset_payload(rows[0]) if len(rows) == 1 else None
+
+    def _assets_with_open_sale(self, asset_refs: set[str]) -> set[str]:
+        with self._lock:
+            rows = self.payment_connection.execute(
+                "SELECT fulfillment_json FROM payment_offers WHERE status!='archived'"
+            ).fetchall()
+        found: set[str] = set()
+        for (raw,) in rows:
+            try:
+                fulfillment = json.loads(str(raw) or "{}")
+            except json.JSONDecodeError:
+                continue
+            if isinstance(fulfillment, dict) and str(fulfillment.get("assetRef") or "") in asset_refs:
+                found.add(str(fulfillment["assetRef"]))
+        return found
 
     def is_active_dentnote_asset(self, asset: dict, *, expected_source_chat_id: int) -> bool:
         """Confirm a paid PDF is exactly an active DentNote from our source channel.
@@ -2426,19 +2532,24 @@ class BotState:
     def commerce_cart_remove(self, subject_key: str, item_key: str) -> dict:
         key = str(subject_key).strip()
         target = str(item_key).strip()
-        cart = self.commerce_cart(key)
-        items = [item for item in cart.get("items", []) if cart_item_key(item) != target]
-        with self._lock:
-            self.payment_connection.execute(
-                "UPDATE commerce_carts SET items_json=?,discount_code=CASE WHEN ?=0 THEN '' ELSE discount_code END,"
-                "version=version+1,updated_at=CURRENT_TIMESTAMP WHERE subject_key=?",
-                (
-                    json.dumps(items, ensure_ascii=False, separators=(",", ":")),
-                    len(items),
-                    key,
-                ),
-            )
-            self.payment_connection.commit()
+        for _attempt in range(5):
+            cart = self.commerce_cart(key)
+            items = [item for item in cart.get("items", []) if cart_item_key(item) != target]
+            with self._lock:
+                # The other messenger may add an item meanwhile; never write over it.
+                changed = self.payment_connection.execute(
+                    "UPDATE commerce_carts SET items_json=?,discount_code=CASE WHEN ?=0 THEN '' ELSE discount_code END,"
+                    "version=version+1,updated_at=CURRENT_TIMESTAMP WHERE subject_key=? AND version=?",
+                    (
+                        json.dumps(items, ensure_ascii=False, separators=(",", ":")),
+                        len(items),
+                        key,
+                        int(cart.get("version") or 0),
+                    ),
+                ).rowcount
+                self.payment_connection.commit()
+            if changed:
+                break
         return self.commerce_cart(key)
 
     def commerce_cart_clear(self, subject_key: str) -> dict:
@@ -3186,7 +3297,9 @@ class BotState:
                 ")",
                 (user_id,),
             ).fetchone()
-            if row is None:
+            if row is None and self.connection.execute(
+                "SELECT 1 FROM bot_dialogs WHERE user_id=?", (user_id,)
+            ).fetchone():
                 self.connection.execute("DELETE FROM bot_dialogs WHERE user_id=?", (user_id,))
                 self.connection.commit()
         if row is None:
@@ -3317,6 +3430,27 @@ class BotState:
             ).fetchall()
         return {str(key): str(value) for key, value in rows}
 
+    def remember_payment_link(self, order_token: str, user_id: int, url: str) -> None:
+        """Keep the gateway address of a new order so it can be reopened for a while."""
+        now = int(time.time())
+        with self._lock:
+            self.connection.execute("DELETE FROM payment_links WHERE created_at<?", (now - 86400,))
+            self.connection.execute(
+                "INSERT INTO payment_links(order_token,user_id,url,created_at) VALUES(?,?,?,?) "
+                "ON CONFLICT(order_token) DO UPDATE SET user_id=excluded.user_id,url=excluded.url,"
+                "created_at=excluded.created_at",
+                (str(order_token), int(user_id), str(url)[:600], now),
+            )
+            self.connection.commit()
+
+    def payment_link(self, order_token: str, user_id: int, *, max_age_seconds: int = 900) -> str:
+        with self._lock:
+            row = self.connection.execute(
+                "SELECT url FROM payment_links WHERE order_token=? AND user_id=? AND created_at>=?",
+                (str(order_token), int(user_id), int(time.time()) - int(max_age_seconds)),
+            ).fetchone()
+        return str(row[0]) if row else ""
+
     def set_runtime_value(self, key: str, value: str) -> None:
         with self._lock:
             self.connection.execute(
@@ -3406,6 +3540,15 @@ class BotState:
             ).fetchone()
         return bool(row and str(row[0]) == "sent")
 
+    def daily_content_digest_attempts(self, digest_date: str, platform: str, platform_user_id: int) -> int:
+        with self._lock:
+            row = self.payment_connection.execute(
+                "SELECT attempts FROM daily_content_digest_deliveries "
+                "WHERE digest_date=? AND platform=? AND platform_user_id=?",
+                (str(digest_date), str(platform), int(platform_user_id)),
+            ).fetchone()
+        return int(row[0] or 0) if row else 0
+
     def record_daily_content_digest_delivery(
         self,
         digest_date: str,
@@ -3466,7 +3609,11 @@ class BotState:
         if source_chat_id >= 0 or source_message_id <= 0:
             raise ValueError("Invalid Telegram source message")
         active_kinds = {str(item.get("contentKind") or "") for item in records}
+        if not active_kinds <= {"voice", "power", "booklet", "reference", "ai_booklet", "dentnote", "flashcard", "fast_review"}:
+            # Refused before anything is switched off.
+            raise ValueError("Invalid protected media kind")
         with self._lock:
+            previous_file_ids = self._sold_route_file_ids(source_chat_id, source_message_id)
             self.connection.execute(
                 "UPDATE protected_media_sources SET active=0,updated_at=CURRENT_TIMESTAMP "
                 "WHERE source_chat_id=? AND source_message_id=?",
@@ -3474,8 +3621,6 @@ class BotState:
             )
             for item in records:
                 kind = str(item.get("contentKind") or "")
-                if kind not in {"voice", "power", "booklet", "reference", "ai_booklet", "dentnote", "flashcard"}:
-                    raise ValueError("Invalid protected media kind")
                 self.connection.execute(
                     "INSERT INTO protected_media_sources("
                     "source_chat_id,source_message_id,course_code,course_name,course_tag,term,session_no,"
@@ -3506,7 +3651,50 @@ class BotState:
                     (source_chat_id, source_message_id, *sorted(active_kinds)),
                 )
             self.connection.commit()
+            self._follow_replaced_sold_file(source_chat_id, source_message_id, previous_file_ids)
         return len(records)
+
+    def _sold_route_file_ids(self, source_chat_id: int, source_message_id: int) -> set[str]:
+        """Telegram identities the separately sold routes of one channel post have now."""
+        return {
+            str(row[0])
+            for row in self.connection.execute(
+                "SELECT DISTINCT file_unique_id FROM protected_media_sources WHERE source_chat_id=? "
+                "AND source_message_id=? AND content_kind IN ('dentnote','flashcard','fast_review') "
+                "AND file_unique_id!=''",
+                (int(source_chat_id), int(source_message_id)),
+            )
+        }
+
+    def _follow_replaced_sold_file(
+        self, source_chat_id: int, source_message_id: int, previous_file_ids: set[str],
+    ) -> int:
+        """Keep a sale attached to its channel post when the post's file is replaced.
+
+        Replacing or renaming a file in Telegram gives it a new file_unique_id.
+        The sale is matched by that id, so without this its course button would
+        disappear while the product is still on sale. Call with the lock held.
+        """
+        current = self.connection.execute(
+            "SELECT DISTINCT file_id,file_unique_id FROM protected_media_sources WHERE source_chat_id=? "
+            "AND source_message_id=? AND active=1 AND telegram_method='sendDocument' "
+            "AND content_kind IN ('dentnote','flashcard','fast_review') "
+            "AND file_id!='' AND file_unique_id!=''",
+            (int(source_chat_id), int(source_message_id)),
+        ).fetchall()
+        if len(current) != 1:
+            return 0
+        file_id, file_unique_id = str(current[0][0]), str(current[0][1])
+        previous = sorted(previous_file_ids - {file_unique_id})
+        same_file = f" OR file_unique_id IN ({','.join('?' for _ in previous)})" if previous else ""
+        cursor = self.payment_connection.execute(
+            "UPDATE paid_file_assets SET file_id=?,file_unique_id=?,updated_at=CURRENT_TIMESTAMP "
+            "WHERE active=1 AND telegram_method='sendDocument' AND file_unique_id!=? "
+            f"AND ((source_chat_id=? AND source_message_id=?){same_file})",
+            (file_id, file_unique_id, file_unique_id, int(source_chat_id), int(source_message_id), *previous),
+        )
+        self.payment_connection.commit()
+        return int(cursor.rowcount)
 
     def deactivate_missing_protected_media_messages(
         self,
@@ -3548,6 +3736,7 @@ class BotState:
         if source_chat_id >= 0 or source_message_id <= 0 or not str(file_id).strip():
             raise ValueError("Invalid protected media file metadata")
         with self._lock:
+            previous_file_ids = self._sold_route_file_ids(source_chat_id, source_message_id)
             cursor = self.connection.execute(
                 "UPDATE protected_media_sources SET file_id=?,file_unique_id=?,"
                 "file_name=CASE WHEN ?!='' THEN ? ELSE file_name END,"
@@ -3561,6 +3750,7 @@ class BotState:
                 ),
             )
             self.connection.commit()
+            self._follow_replaced_sold_file(source_chat_id, source_message_id, previous_file_ids)
             return int(cursor.rowcount)
 
     def protected_media_for(
@@ -3617,7 +3807,7 @@ class BotState:
         return {
             str(row[0]): max(0, int(row[1] or 0))
             for row in rows
-            if str(row[0]) in {"voice", "power", "booklet", "reference", "ai_booklet", "dentnote", "flashcard"}
+            if str(row[0]) in {"voice", "power", "booklet", "reference", "ai_booklet", "dentnote", "flashcard", "fast_review"}
         }
 
     def protected_media_session_counts_for_tag(
@@ -3649,225 +3839,6 @@ class BotState:
                 (source_id,),
             ).fetchone()
         return self._protected_media_payload(row)
-
-    def cache_personalized_media_file(
-        self,
-        user_id: int,
-        source_id: int,
-        file_id: str,
-        *,
-        file_unique_id: str = "",
-    ) -> None:
-        if user_id <= 0 or source_id <= 0 or not file_id:
-            raise ValueError("Invalid personalized media cache entry")
-        with self._lock:
-            self.connection.execute(
-                "INSERT INTO personalized_media_cache(user_id,source_id,file_id,file_unique_id) VALUES(?,?,?,?) "
-                "ON CONFLICT(user_id,source_id) DO UPDATE SET file_id=excluded.file_id,"
-                "file_unique_id=excluded.file_unique_id,created_at=CURRENT_TIMESTAMP",
-                (user_id, source_id, file_id[:300], file_unique_id[:200]),
-            )
-            self.connection.commit()
-
-    def personalized_media_file(self, user_id: int, source_id: int) -> str:
-        with self._lock:
-            row = self.connection.execute(
-                "SELECT file_id FROM personalized_media_cache WHERE user_id=? AND source_id=?",
-                (user_id, source_id),
-            ).fetchone()
-        return str(row[0]) if row else ""
-
-    @staticmethod
-    def _booklet_issuance_payload(row: tuple | None) -> dict | None:
-        if row is None:
-            return None
-        return {
-            "issuanceId": str(row[0]),
-            "userId": int(row[1]),
-            "sourceId": int(row[2]),
-            "documentId": str(row[3]),
-            "traceCode": str(row[4]),
-            "fingerprintHash": str(row[5]),
-            "watermarkVersion": str(row[6]),
-            "sourceHash": str(row[7]),
-            "status": str(row[8]),
-            "issuedAt": str(row[9]),
-            "telegramFileId": str(row[10]),
-            "telegramFileUniqueId": str(row[11]),
-        }
-
-    def sent_booklet_issuance(
-        self,
-        user_id: int,
-        source_id: int,
-        document_id: str,
-        watermark_version: str,
-    ) -> dict | None:
-        with self._lock:
-            row = self.connection.execute(
-                "SELECT issuance_id,user_id,source_id,document_id,trace_code,fingerprint_hash,"
-                "watermark_version,source_hash,status,issued_at,telegram_file_id,telegram_file_unique_id "
-                "FROM booklet_issuances WHERE user_id=? AND document_id=? "
-                "AND watermark_version=? AND status='sent' AND telegram_file_id!='' "
-                "ORDER BY updated_at DESC LIMIT 1",
-                (int(user_id), str(document_id), str(watermark_version)),
-            ).fetchone()
-        return self._booklet_issuance_payload(row)
-
-    def booklet_issuance_for_source_hash(
-        self,
-        user_id: int,
-        source_id: int,
-        document_id: str,
-        source_hash: str,
-        watermark_version: str,
-    ) -> dict | None:
-        with self._lock:
-            row = self.connection.execute(
-                "SELECT issuance_id,user_id,source_id,document_id,trace_code,fingerprint_hash,"
-                "watermark_version,source_hash,status,issued_at,telegram_file_id,telegram_file_unique_id "
-                "FROM booklet_issuances WHERE user_id=? AND document_id=? "
-                "AND source_hash=? AND watermark_version=? LIMIT 1",
-                (int(user_id), str(document_id), str(source_hash), str(watermark_version)),
-            ).fetchone()
-        return self._booklet_issuance_payload(row)
-
-    def create_booklet_issuance(
-        self,
-        *,
-        issuance_id: str,
-        user_id: int,
-        source_id: int,
-        document_id: str,
-        trace_code: str,
-        fingerprint_hash: str,
-        watermark_version: str,
-        source_hash: str,
-    ) -> dict:
-        values = (
-            str(issuance_id), int(user_id), int(source_id), str(document_id)[:240],
-            str(trace_code)[:32], str(fingerprint_hash)[:64], str(watermark_version)[:80],
-            str(source_hash)[:64],
-        )
-        if values[1] <= 0 or values[2] <= 0 or len(values[5]) != 64 or len(values[7]) != 64:
-            raise ValueError("Invalid booklet issuance")
-        with self._lock:
-            self.connection.execute(
-                "INSERT OR IGNORE INTO booklet_issuances(issuance_id,user_id,source_id,document_id,trace_code,"
-                "fingerprint_hash,watermark_version,source_hash,status) VALUES(?,?,?,?,?,?,?,?, 'queued')",
-                values,
-            )
-            self.connection.commit()
-        result = self.booklet_issuance_for_source_hash(
-            user_id, source_id, document_id, source_hash, watermark_version
-        )
-        if result is None:
-            raise RuntimeError("Booklet issuance was not persisted")
-        return result
-
-    def mark_booklet_issuance_processing(self, issuance_id: str) -> bool:
-        with self._lock:
-            cursor = self.connection.execute(
-                "UPDATE booklet_issuances SET status='processing',updated_at=CURRENT_TIMESTAMP "
-                "WHERE issuance_id=? AND status IN ('queued','failed')",
-                (str(issuance_id),),
-            )
-            self.connection.commit()
-            return bool(cursor.rowcount)
-
-    def mark_booklet_issuance_sent(
-        self,
-        issuance_id: str,
-        *,
-        telegram_file_id: str,
-        telegram_file_unique_id: str = "",
-    ) -> None:
-        if not telegram_file_id:
-            raise ValueError("Telegram file ID is required")
-        with self._lock:
-            self.connection.execute(
-                "UPDATE booklet_issuances SET status='sent',telegram_file_id=?,telegram_file_unique_id=?,"
-                "issued_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE issuance_id=?",
-                (str(telegram_file_id)[:300], str(telegram_file_unique_id)[:200], str(issuance_id)),
-            )
-            self.connection.commit()
-
-    def complete_booklet_issuance(
-        self,
-        issuance_id: str,
-        *,
-        telegram_file_id: str,
-        telegram_file_unique_id: str = "",
-    ) -> None:
-        """Atomically publish a reusable Telegram file and its source cache."""
-        if not telegram_file_id:
-            raise ValueError("Telegram file ID is required")
-        with self._lock:
-            try:
-                self.connection.execute("BEGIN IMMEDIATE")
-                row = self.connection.execute(
-                    "SELECT user_id,source_id FROM booklet_issuances WHERE issuance_id=?",
-                    (str(issuance_id),),
-                ).fetchone()
-                if row is None:
-                    raise ValueError("Booklet issuance does not exist")
-                self.connection.execute(
-                    "UPDATE booklet_issuances SET status='sent',telegram_file_id=?,telegram_file_unique_id=?,"
-                    "issued_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE issuance_id=?",
-                    (
-                        str(telegram_file_id)[:300], str(telegram_file_unique_id)[:200],
-                        str(issuance_id),
-                    ),
-                )
-                self.connection.execute(
-                    "INSERT INTO personalized_media_cache(user_id,source_id,file_id,file_unique_id) "
-                    "VALUES(?,?,?,?) ON CONFLICT(user_id,source_id) DO UPDATE SET "
-                    "file_id=excluded.file_id,file_unique_id=excluded.file_unique_id,"
-                    "created_at=CURRENT_TIMESTAMP",
-                    (
-                        int(row[0]), int(row[1]), str(telegram_file_id)[:300],
-                        str(telegram_file_unique_id)[:200],
-                    ),
-                )
-                self.connection.commit()
-            except Exception:
-                self.connection.rollback()
-                raise
-
-    def invalidate_booklet_issuance_file(self, issuance_id: str) -> None:
-        """Forget only an explicitly rejected Telegram file_id, retaining attribution."""
-        with self._lock:
-            try:
-                self.connection.execute("BEGIN IMMEDIATE")
-                row = self.connection.execute(
-                    "SELECT user_id,source_id FROM booklet_issuances WHERE issuance_id=?",
-                    (str(issuance_id),),
-                ).fetchone()
-                self.connection.execute(
-                    "UPDATE booklet_issuances SET status='failed',telegram_file_id='',"
-                    "telegram_file_unique_id='',updated_at=CURRENT_TIMESTAMP WHERE issuance_id=?",
-                    (str(issuance_id),),
-                )
-                if row is not None:
-                    self.connection.execute(
-                        "DELETE FROM personalized_media_cache WHERE user_id=? AND source_id=?",
-                        (int(row[0]), int(row[1])),
-                    )
-                self.connection.commit()
-            except Exception:
-                self.connection.rollback()
-                raise
-
-    def recover_stale_booklet_issuances(self, max_age_seconds: int) -> int:
-        modifier = f"-{max(60, int(max_age_seconds))} seconds"
-        with self._lock:
-            cursor = self.connection.execute(
-                "UPDATE booklet_issuances SET status='failed',updated_at=CURRENT_TIMESTAMP "
-                "WHERE status='processing' AND updated_at < datetime('now', ?)",
-                (modifier,),
-            )
-            self.connection.commit()
-            return int(cursor.rowcount)
 
     def claim_booklet_request(
         self,
@@ -3917,47 +3888,6 @@ class BotState:
                 self.connection.rollback()
                 raise
 
-    def mark_booklet_issuance_failed(self, issuance_id: str) -> None:
-        with self._lock:
-            self.connection.execute(
-                "UPDATE booklet_issuances SET status='failed',updated_at=CURRENT_TIMESTAMP WHERE issuance_id=?",
-                (str(issuance_id),),
-            )
-            self.connection.commit()
-
-    def forensic_booklet_candidates(
-        self,
-        *,
-        trace_code: str = "",
-        document_id: str = "",
-        source_hash: str = "",
-        watermark_version: str = "",
-        limit: int = 5000,
-    ) -> list[dict]:
-        clauses = ["status='sent'"]
-        values: list[object] = []
-        if trace_code:
-            clauses.append("trace_code=?")
-            values.append(str(trace_code))
-        if document_id:
-            clauses.append("document_id=?")
-            values.append(str(document_id))
-        if source_hash:
-            clauses.append("source_hash=?")
-            values.append(str(source_hash))
-        if watermark_version:
-            clauses.append("watermark_version=?")
-            values.append(str(watermark_version))
-        values.append(max(1, min(int(limit), 5000)))
-        with self._lock:
-            rows = self.connection.execute(
-                "SELECT issuance_id,user_id,source_id,document_id,trace_code,fingerprint_hash,"
-                "watermark_version,source_hash,status,issued_at,telegram_file_id,telegram_file_unique_id "
-                "FROM booklet_issuances WHERE " + " AND ".join(clauses) + " ORDER BY issued_at DESC LIMIT ?",
-                tuple(values),
-            ).fetchall()
-        return [dict(payload) for row in rows if (payload := self._booklet_issuance_payload(row)) is not None]
-
     def record_protected_media_delivery(
         self,
         user_id: int,
@@ -3965,22 +3895,38 @@ class BotState:
         status: str,
         *,
         message_id: int = 0,
+        source_type: str = "booklet",
     ) -> None:
         if status not in {"sent", "failed", "denied"}:
             raise ValueError("Invalid delivery status")
         with self._lock:
             self.connection.execute(
-                "INSERT INTO protected_media_deliveries(user_id,source_id,status,message_id) VALUES(?,?,?,?)",
-                (user_id, source_id, status, max(0, int(message_id))),
+                "INSERT INTO protected_media_deliveries(user_id,source_id,status,message_id,source_type) "
+                "VALUES(?,?,?,?,?)",
+                (user_id, source_id, status, max(0, int(message_id)), str(source_type or "booklet")),
             )
             self.connection.commit()
 
-    def latest_protected_media_delivery(self, user_id: int, source_id: int) -> dict | None:
+    def protected_media_failure_count(self, user_id: int, source_id: int, *, source_type: str = "booklet") -> int:
+        """Failures since the last confirmed delivery of this exact file."""
+        with self._lock:
+            row = self.connection.execute(
+                "SELECT COUNT(*) FROM protected_media_deliveries "
+                "WHERE user_id=:user AND source_id=:source AND source_type=:kind AND status='failed' AND id>COALESCE(("
+                "SELECT MAX(id) FROM protected_media_deliveries "
+                "WHERE user_id=:user AND source_id=:source AND source_type=:kind AND status='sent'),0)",
+                {"user": int(user_id), "source": int(source_id), "kind": str(source_type)},
+            ).fetchone()
+        return int(row[0] or 0)
+
+    def latest_protected_media_delivery(
+        self, user_id: int, source_id: int, *, source_type: str = ""
+    ) -> dict | None:
         with self._lock:
             row = self.connection.execute(
                 "SELECT status,message_id,created_at FROM protected_media_deliveries "
-                "WHERE user_id=? AND source_id=? ORDER BY id DESC LIMIT 1",
-                (int(user_id), int(source_id)),
+                "WHERE user_id=? AND source_id=? AND (?='' OR source_type=?) ORDER BY id DESC LIMIT 1",
+                (int(user_id), int(source_id), str(source_type), str(source_type)),
             ).fetchone()
         if row is None:
             return None
@@ -3990,31 +3936,34 @@ class BotState:
             "createdAtPresent": bool(str(row[2] or "")),
         }
 
-    def failed_protected_media_candidates(self, *, limit: int = 20) -> list[tuple[int, int]]:
+    def failed_protected_media_candidates(self, *, limit: int = 20) -> list[tuple[int, int, str]]:
         """Unfulfilled requests due for bounded, idempotent delivery retry.
 
-        Excludes any user/source ever confirmed sent. Only active sources,
-        recent failures, and backoff-expired attempts are eligible.
+        Returns (user, source, source type). Excludes any user/file ever
+        confirmed sent. Only active sources, recent failures, and
+        backoff-expired attempts are eligible.
         """
         with self._lock:
             rows = self.connection.execute(
                 "WITH attempts AS ("
-                " SELECT user_id,source_id,MAX(id) latest_id,"
+                " SELECT user_id,source_id,source_type,MAX(id) latest_id,"
                 " SUM(CASE WHEN status='sent' THEN 1 ELSE 0 END) sent_count,"
                 " SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END) failures"
-                " FROM protected_media_deliveries GROUP BY user_id,source_id)"
-                " SELECT d.user_id,d.source_id FROM attempts a"
+                " FROM protected_media_deliveries WHERE source_type IN ('booklet','paid_file')"
+                " GROUP BY user_id,source_id,source_type)"
+                " SELECT d.user_id,d.source_id,d.source_type FROM attempts a"
                 " JOIN protected_media_deliveries d ON d.id=a.latest_id"
-                " JOIN protected_media_sources s ON s.id=d.source_id AND s.active=1"
-                " WHERE d.status='failed' AND a.sent_count=0 AND a.failures<12"
+                " LEFT JOIN protected_media_sources s ON d.source_type='booklet' AND s.id=d.source_id AND s.active=1"
+                f" WHERE d.status='failed' AND a.sent_count=0 AND a.failures<{MAX_DELIVERY_ATTEMPTS}"
+                " AND (d.source_type='paid_file' OR s.id IS NOT NULL)"
                 " AND d.created_at>=datetime('now','-30 days')"
                 " AND strftime('%s','now')-strftime('%s',d.created_at)"
                 " >= min(3600,60*(1 << min(a.failures,6)))"
-                " ORDER BY CASE WHEN s.content_kind='ai_booklet' THEN 0 ELSE 1 END,"
+                " ORDER BY CASE WHEN d.source_type='paid_file' OR s.content_kind='ai_booklet' THEN 0 ELSE 1 END,"
                 " d.created_at ASC LIMIT ?",
                 (max(1, min(int(limit), 100)),),
             ).fetchall()
-        return [(int(user_id), int(source_id)) for user_id, source_id in rows]
+        return [(int(user_id), int(source_id), str(kind)) for user_id, source_id, kind in rows]
 
     def set_navid_challenge(self, daily_date: str, message_id: int, expires_at: str) -> None:
         with self._lock:
@@ -4197,6 +4146,31 @@ class BotState:
             )
             self.connection.commit()
         return ref
+
+    def remember_notifications(self, notification_ids: list[str]) -> list[str]:
+        """Same refs as remember_notification(), in one transaction and only for new ids."""
+        import hashlib
+
+        pairs = [
+            (hashlib.sha256(value.encode("utf-8")).hexdigest()[:16], value)
+            for value in (str(item or "") for item in notification_ids)
+        ]
+        with self._lock:
+            missing = [
+                pair for pair in pairs
+                if self.connection.execute(
+                    "SELECT 1 FROM notification_refs WHERE ref=? AND notification_id=?", pair
+                ).fetchone() is None
+            ]
+            if missing:
+                self.connection.executemany(
+                    "INSERT INTO notification_refs(ref,notification_id) VALUES(?,?) "
+                    "ON CONFLICT(ref) DO UPDATE SET notification_id=excluded.notification_id,"
+                    "updated_at=CURRENT_TIMESTAMP",
+                    missing,
+                )
+                self.connection.commit()
+        return [ref for ref, _value in pairs]
 
     def notification_id(self, ref: str) -> str:
         with self._lock:

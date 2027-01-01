@@ -50,6 +50,8 @@ class DynamicScreenWorkflows:
         )
         if blocked is not None:
             return blocked
+        if self._is_purchase_action(name) and self._site_is_down():
+            return self._purchase_unavailable_screen()
         cart_result = self._cart_route(name, user_id, request_id=request_id)
         if cart_result is not None:
             return cart_result
@@ -75,8 +77,8 @@ class DynamicScreenWorkflows:
             term = int(name.rsplit(":", 1)[1]) if ":" in name and name.rsplit(":", 1)[1].isdigit() else 7
             policy = self.state.term_access_policy(term)
             if policy is None:
-                return Screen(frame_error("برای این ترم سیاست دسترسی تعریف نشده است."), self._screen("home", user_id).keyboard)
-            account = self._account_snapshot(user_id, refresh=True)
+                return Screen(frame_error("برای این ترم هنوز اشتراکی تعریف نشده است."), self._screen("home", user_id).keyboard)
+            account = self._account_snapshot(user_id, refresh=True, offline_ok=True)
             identity = subscription_identity_from_account(account)
             decision = self.state.term_access_decision(identity.subject_key if identity else "", term)
             return term_subscription_info_screen(policy, term=term) if name.startswith("term-subscription-info:") else term_subscription_screen(policy, decision, term=term)
@@ -123,9 +125,7 @@ class DynamicScreenWorkflows:
                     },
                 )
                 self.state.bind_term_subscription_order(stable_request_id, str(result.get("orderToken") or ""))
-                return payment_created_screen(
-                    result, platform=self.platform, return_to_bot_enabled=self.payment_return_v1_enabled
-                )
+                return self._payment_ready_screen(user_id, result)
             except (SiteApiError, TypeError, ValueError) as error:
                 if isinstance(error, SiteApiError) and error.code == "PAYMENT_PHONE_REQUIRED":
                     return payment_phone_required_screen()
@@ -135,19 +135,19 @@ class DynamicScreenWorkflows:
         if name == "term-access-policy-add" and user_id == self.owner_id:
             self.state.start_dialog(user_id, "term-access-policy-add", "term", {})
             return Screen(
-                "<b>➕ افزودن policy ترم</b>\n\nشماره ترم را بین ۱ تا ۱۲ بفرست. policy جدید در حالت باز و غیرفعال ساخته می‌شود.",
+                "<b>➕ افزودن ترم</b>\n\nشمارهٔ ترم را بین ۱ تا ۱۲ بفرست. تا وقتی اشتراکش را فعال نکنی، برای همه باز است.",
                 keyboard([button("انصراف", action="term-access-policies")]),
             )
         if name.startswith("term-subscription-admin:") and user_id == self.owner_id:
             term = int(name.rsplit(":", 1)[1]) if name.rsplit(":", 1)[1].isdigit() else 7
             policy = self.state.term_access_policy(term)
             if policy is None:
-                return Screen(frame_error("سیاست این ترم پیدا نشد."), payment_control_center_screen([]).keyboard)
+                return Screen(frame_error("این ترم پیدا نشد."), payment_control_center_screen([]).keyboard)
             return term_subscription_admin_screen(policy, self._term_subscription_report(user_id, term))
         if name.startswith("term-subscription-settings:") and user_id == self.owner_id:
             term = int(name.rsplit(":", 1)[1]) if name.rsplit(":", 1)[1].isdigit() else 7
             policy = self.state.term_access_policy(term)
-            return term_subscription_settings_screen(policy) if policy else Screen(frame_error("سیاست پیدا نشد."), payment_control_center_screen([]).keyboard)
+            return term_subscription_settings_screen(policy) if policy else Screen(frame_error("این ترم پیدا نشد."), payment_control_center_screen([]).keyboard)
         if name.startswith("term-subscription-price:") and user_id == self.owner_id:
             term = int(name.rsplit(":", 1)[1]) if name.rsplit(":", 1)[1].isdigit() else 7
             self.state.start_dialog(user_id, "term-subscription-price", "value", {"term": term})
@@ -159,14 +159,14 @@ class DynamicScreenWorkflows:
             term = int(name.rsplit(":", 1)[1]) if name.rsplit(":", 1)[1].isdigit() else 7
             self.state.start_dialog(user_id, "term-subscription-start", "value", {"term": term})
             return Screen(
-                f"<b>📅 شروع سیاست ترم {to_persian_digits(term)}</b>\n\nتاریخ شمسی را به شکل <code>۱۴۰۵/۰۷/۰۱</code> بفرست. مرز اجرا نیمه‌شب تهران است.",
+                f"<b>📅 شروع اشتراک ترم {to_persian_digits(term)}</b>\n\nتاریخ شمسی را به شکل <code>۱۴۰۵/۰۷/۰۱</code> بفرست. از نیمه‌شب همان روز اجرا می‌شود.",
                 keyboard([button("انصراف", action=f"term-subscription-settings:{term}")]),
             )
         if name.startswith(("term-subscription-toggle:", "term-subscription-mode:", "term-subscription-reminders:")) and user_id == self.owner_id:
             term = int(name.rsplit(":", 1)[1]) if name.rsplit(":", 1)[1].isdigit() else 7
             policy = self.state.term_access_policy(term)
             if policy is None:
-                return Screen(frame_error("سیاست پیدا نشد."), payment_control_center_screen([]).keyboard)
+                return Screen(frame_error("این ترم پیدا نشد."), payment_control_center_screen([]).keyboard)
             changes = (
                 {"enabled": not bool(policy.get("enabled"))}
                 if name.startswith("term-subscription-toggle:")
@@ -182,7 +182,7 @@ class DynamicScreenWorkflows:
             term = int(name.rsplit(":", 1)[1]) if name.rsplit(":", 1)[1].isdigit() else 7
             self.state.start_dialog(user_id, "term-subscription-grant-search", "query", {"term": term})
             return Screen(
-                f"<b>🔎 اعطای دسترسی رایگان ترم {to_persian_digits(term)}</b>\n\nبخشی از نام یا شماره دانشجویی را بفرست. انتخاب فقط از حساب‌های canonical سایت انجام می‌شود.",
+                f"<b>🔎 اعطای دسترسی رایگان ترم {to_persian_digits(term)}</b>\n\nبخشی از نام یا شماره دانشجویی را بفرست. جستجو بین حساب‌های سایت انجام می‌شود.",
                 keyboard([button("انصراف", action=f"term-subscription-admin:{term}")]),
             )
         if name.startswith("term-subscription-grant-select:") and user_id == self.owner_id:
@@ -194,7 +194,7 @@ class DynamicScreenWorkflows:
             candidates = [item for item in dict(dialog.get("payload") or {}).get("candidates", []) if isinstance(item, dict)]
             candidate = next((item for item in candidates if str(item.get("studentNumber") or "") == student), None)
             if candidate is None:
-                return Screen(frame_error("دانشجو در نتیجهٔ canonical پیدا نشد."), keyboard([button("بازگشت", action=f"term-subscription-grant:{term}")]))
+                return Screen(frame_error("این دانشجو در نتیجهٔ جستجو نبود؛ دوباره جستجو کن."), keyboard([button("↩️ بازگشت", action=f"term-subscription-grant:{term}")]))
             payload = {"term": term, "studentNumber": student, "displayName": str(candidate.get("name") or "")}
             self.state.start_dialog(user_id, "term-subscription-grant-note", "note", payload)
             return Screen(
@@ -253,23 +253,23 @@ class DynamicScreenWorkflows:
             return payment_control_center_screen(self._ordinary_payment_offers(), self._owner_payment_summary(user_id))
         if name == "payment-export" and user_id == self.owner_id:
             return Screen(
-                "<b>📤 خروجی پرداخت‌ها</b>\n\nخروجی CSV با UTF-8 BOM برای Excel و نسخه متنی کوتاه در دسترس است.",
+                "<b>📤 خروجی پرداخت‌ها</b>\n\nفایل اکسل (CSV) یا نسخهٔ متنی کوتاه را بگیر.",
                 keyboard(
-                    [button("📤 همه تراکنش‌ها CSV", action="payment-export-file:all:csv", style="success")],
+                    [button("📤 همهٔ تراکنش‌ها (اکسل)", action="payment-export-file:all:csv", style="success")],
                     [button("📝 خروجی متنی", action="payment-export-text:all")],
-                    [button("مرکز پرداخت‌ها", action="admin-payments")],
+                    [button("↩️ پرداخت‌ها", action="admin-payments")],
                 ),
             )
         if name == "payment-reminders" and user_id == self.owner_id:
             return Screen(
-                "<b>🔔 یادآوری پرداخت</b>\n\nیادآوری فقط از صفحه آمار محصولِ دارای مخاطب محدود ساخته می‌شود: ابتدا فهرست پرداخت‌نکرده‌ها، سپس پیش‌نمایش و تأیید صریح. ارسال تکراری ۲۴ ساعته مسدود است.",
-                keyboard([button("📦 انتخاب محصول", action="payment-products")], [button("مرکز پرداخت‌ها", action="admin-payments")]),
+                "<b>🔔 یادآوری پرداخت</b>\n\nمحصول را انتخاب کن، بعد از «آمار» پرداخت‌نکرده‌ها را ببین و یادآوری بفرست. قبل از ارسال، پیش‌نمایش می‌بینی. یادآوری هر محصول در ۲۴ ساعت فقط یک بار ارسال می‌شود.",
+                keyboard([button("📦 انتخاب محصول", action="payment-products")], [button("↩️ پرداخت‌ها", action="admin-payments")]),
             )
         if name == "payment-settings" and user_id == self.owner_id:
             return Screen(
-                "<b>⚙️ تنظیمات پرداخت</b>\n\nواحد canonical: <b>ریال</b>؛ نمایش ربات: <b>تومان</b>.\n"
-                "درگاه، callback و reconciliation از تنظیم فعلی سایت استفاده می‌کنند و از ربات قابل تغییر نیستند.",
-                keyboard([button("📦 مدیریت محصولات", action="payment-products")], [button("مرکز پرداخت‌ها", action="admin-payments")]),
+                "<b>⚙️ تنظیمات پرداخت</b>\n\nهمهٔ مبلغ‌ها در ربات به <b>تومان</b> نشان داده می‌شوند.\n"
+                "تنظیم درگاه بانک در سایت است و از ربات عوض نمی‌شود.",
+                keyboard([button("📦 مدیریت محصولات", action="payment-products")], [button("↩️ پرداخت‌ها", action="admin-payments")]),
             )
         if (name == "payment-transactions" or name.startswith("payment-transactions-page:")) and user_id == self.owner_id:
             page = int(name.rsplit(":", 1)[1]) if name.startswith("payment-transactions-page:") and name.rsplit(":", 1)[1].isdigit() else 0
@@ -310,7 +310,7 @@ class DynamicScreenWorkflows:
             if period == "custom":
                 self.state.start_dialog(user_id, "payment-transaction-date", "value", filters)
                 return Screen(
-                    "<b>🗓 بازه سفارشی</b>\n\nتاریخ شروع و پایان را میلادی و با این قالب بفرست:\n<code>2026-08-01 | 2026-08-31</code>",
+                    "<b>🗓 بازه سفارشی</b>\n\nتاریخ شروع و پایان را این‌طور بفرست:\n<code>۱۴۰۵/۰۹/۰۱ | ۱۴۰۵/۰۹/۳۰</code>",
                     keyboard([button("انصراف", action="payment-transaction-filters")]),
                 )
             date_from, date_to = self._payment_period_bounds(period)
@@ -363,7 +363,7 @@ class DynamicScreenWorkflows:
                 keyboard(
                     [button("➕ فهرست جدید", action="payment-audience-new", style="success")],
                     [button("🔎 جستجو و انتخاب افراد", action="payment-audience-search", style="primary")],
-                    [button("مرکز پرداخت‌ها", action="admin-payments")],
+                    [button("↩️ پرداخت‌ها", action="admin-payments")],
                 ),
             )
         if name == "payment-audience-new" and user_id == self.owner_id:
@@ -377,7 +377,7 @@ class DynamicScreenWorkflows:
             payload = dict(existing.get("payload") or {}) if existing and existing.get("kind") == "payment-audience-search" else {"selected": []}
             self.state.start_dialog(user_id, "payment-audience-search", "query", payload)
             return Screen(
-                "<b>🔎 جستجوی مخاطب</b>\n\nبخشی از نام یا شماره دانشجویی را بفرست. نتیجه از حساب‌های canonical سایت خوانده می‌شود.",
+                "<b>🔎 جستجوی مخاطب</b>\n\nبخشی از نام یا شماره دانشجویی را بفرست. جستجو بین حساب‌های سایت انجام می‌شود.",
                 keyboard([button("انصراف", action="payment-audiences")]),
             )
         if name.startswith("payment-audience-select:") and user_id == self.owner_id:
@@ -416,7 +416,7 @@ class DynamicScreenWorkflows:
                     )
                 if len(rows) > 25:
                     lines.append("\nبرای ادامه، فایل CSV را بگیر.")
-                return Screen("\n".join(lines), keyboard([button("📤 CSV", action=f"payment-export-file:{scope}:csv")], [button("مرکز پرداخت‌ها", action="admin-payments")]))
+                return Screen("\n".join(lines), keyboard([button("📤 CSV", action=f"payment-export-file:{scope}:csv")], [button("↩️ پرداخت‌ها", action="admin-payments")]))
             except SiteApiError as error:
                 return Screen(frame_error(str(error)), payment_control_center_screen([]).keyboard)
         if name.startswith("payment-offer-export:") and user_id == self.owner_id:
@@ -431,7 +431,7 @@ class DynamicScreenWorkflows:
                 f"<b>📋 اطلاعات قابل کپی</b>\n\n<b>{html.escape(str(item.get('title') or 'محصول'))}</b>\n"
                 f"مبلغ: <code>{html.escape(format_rials(item.get('amountRials')))}</code>\n"
                 f"{html.escape(str(item.get('description') or ''))}\n\n<code>{html.escape(share_url)}</code>",
-                keyboard([button("بازگشت به محصول", action=f"payment-offer:{offer_ref}")]),
+                keyboard([button("↩️ محصول", action=f"payment-offer:{offer_ref}")]),
             )
         if name.startswith("payment-product-share-preview:") and user_id == self.owner_id:
             offer_ref = name.rsplit(":", 1)[1]
@@ -495,7 +495,7 @@ class DynamicScreenWorkflows:
         if name in {"identity-claim", "identity-claim-cancel"}:
             self.state.clear_dialog(user_id)
             return Screen(
-                frame_error("تأیید دستی هویت بازنشسته شده است؛ یکی از دو مسیر امن زیر را انتخاب کن."),
+                frame_error("این دکمه قدیمی است؛ با یکی از دو روش زیر وارد شو."),
                 class_auth_screen().keyboard,
             )
         if name == "class-auth":
@@ -529,7 +529,7 @@ class DynamicScreenWorkflows:
         if name in {"identity-mapping-new", "identity-mapping-save", "identity-mapping-cancel", "identity-claims"}:
             self.state.clear_dialog(user_id)
             return Screen(
-                frame_error("اتصال و تأیید دستی هویت بازنشسته شده است؛ اتصال تازه فقط با OTP یا ورود امن سایت ساخته می‌شود."),
+                frame_error("این دکمه قدیمی است؛ اتصال تازه را خود دانشجو با کد پیامکی یا ورود سایت می‌سازد."),
                 home(self.site_url, is_owner=user_id == self.owner_id).keyboard,
             )
         if name == "payment-offer-new" and user_id == self.owner_id:
@@ -646,12 +646,12 @@ class DynamicScreenWorkflows:
             offer_ref = name.rsplit(":", 1)[1]
             item = self._ordinary_payment_offer(offer_ref)
             return Screen(
-                "<b>✏️ ویرایش محصول</b>\n\nفیلد موردنظر را انتخاب کن؛ تغییر پس از ثبت، نسخه محصول را افزایش می‌دهد و سفارش‌های قبلی را عوض نمی‌کند.",
+                "<b>✏️ ویرایش محصول</b>\n\nچه چیزی را عوض کنم؟ سفارش‌های قبلی تغییر نمی‌کنند.",
                 keyboard(
                     [button("عنوان", action=f"payment-offer-field:{offer_ref}:title"), button("مبلغ", action=f"payment-offer-field:{offer_ref}:amountRials")],
                     [button("توضیح", action=f"payment-offer-field:{offer_ref}:description")],
                     [button("شیوهٔ خرید", action=f"payment-offer-quantity-settings:{offer_ref}")],
-                    [button("بازگشت", action=f"payment-offer:{offer_ref}")],
+                    [button("↩️ بازگشت", action=f"payment-offer:{offer_ref}")],
                 ),
             ) if item else Screen(frame_error("محصول پیدا نشد."), payment_control_center_screen([]).keyboard)
         if name.startswith(("payment-offer-quantity-settings:", "payment-offer-mode-set:")) and user_id == self.owner_id:
@@ -659,11 +659,11 @@ class DynamicScreenWorkflows:
         if name.startswith("payment-offer-schedule:") and user_id == self.owner_id:
             offer_ref = name.rsplit(":", 1)[1]
             return Screen(
-                "<b>🗓 زمان‌بندی محصول</b>\n\nزمان را ISO همراه timezone بفرست؛ نمونه: <code>2026-09-01T12:00:00+03:30</code>",
+                "<b>🗓 زمان‌بندی محصول</b>\n\nتاریخ شمسی بفرست، با ساعت یا بدون ساعت؛ نمونه: <code>۱۴۰۵/۱۰/۲۰ ۱۸:۳۰</code>",
                 keyboard(
                     [button("زمان شروع", action=f"payment-offer-field:{offer_ref}:availableFrom"), button("مهلت پایان", action=f"payment-offer-field:{offer_ref}:expiresAt")],
                     [button("حذف زمان‌بندی", action=f"payment-offer-clear-window:{offer_ref}")],
-                    [button("بازگشت", action=f"payment-offer:{offer_ref}")],
+                    [button("↩️ بازگشت", action=f"payment-offer:{offer_ref}")],
                 ),
             )
         if name.startswith("payment-offer-advanced:") and user_id == self.owner_id:
@@ -674,8 +674,8 @@ class DynamicScreenWorkflows:
                     [button("ظرفیت", action=f"payment-offer-field:{offer_ref}:capacity"), button("سقف خرید هر نفر", action=f"payment-offer-field:{offer_ref}:maxPurchasesPerUser")],
                     [button("تکی / چندتایی", action=f"payment-offer-quantity-settings:{offer_ref}")],
                     [button("متن تحویل پس از خرید", action=f"payment-offer-field:{offer_ref}:fulfillmentText")],
-                    [button("لینک تحویل HTTPS", action=f"payment-offer-field:{offer_ref}:fulfillmentUrl")],
-                    [button("بازگشت", action=f"payment-offer:{offer_ref}")],
+                    [button("لینک تحویل", action=f"payment-offer-field:{offer_ref}:fulfillmentUrl")],
+                    [button("↩️ بازگشت", action=f"payment-offer:{offer_ref}")],
                 ),
             )
         if name.startswith("payment-offer-audience-edit:") and user_id == self.owner_id:
@@ -685,11 +685,11 @@ class DynamicScreenWorkflows:
                 [button("ورودی ۱۴۰۲ تهران", action=f"payment-offer-audience-set:{offer_ref}:primary")],
                 [button("فقط دارندگان لینک", action=f"payment-offer-audience-set:{offer_ref}:open")],
                 [button("شماره‌های دانشجویی", action=f"payment-offer-field:{offer_ref}:audienceUsers")],
-                [button("یک یا چند cohort", action=f"payment-offer-field:{offer_ref}:audienceCohorts")],
+                [button("یک یا چند ورودی", action=f"payment-offer-field:{offer_ref}:audienceCohorts")],
             ]
             for saved in self.state.saved_payment_audiences()[:6]:
                 rows.append([button(f"فهرست · {str(saved.get('name') or '')[:24]}", action=f"payment-offer-audience-list:{offer_ref}:{saved.get('ref', '')}")])
-            rows.append([button("بازگشت", action=f"payment-offer:{offer_ref}")])
+            rows.append([button("↩️ بازگشت", action=f"payment-offer:{offer_ref}")])
             return Screen(
                 "<b>👥 مخاطب محصول</b>\n\nانتخاب جدید بلافاصله روی مشاهده و خریدهای بعدی اعمال می‌شود.",
                 keyboard(*rows),
@@ -841,7 +841,7 @@ class DynamicScreenWorkflows:
                 )
         if name in {"account", "check-link", "link-required"}:
             try:
-                account = self.site_api.account(user_id)
+                account = self._account_snapshot(user_id, refresh=True, offline_ok=True)
                 return account_screen(
                     self.site_url,
                     platform=self.platform,
@@ -942,11 +942,8 @@ class DynamicScreenWorkflows:
             try:
                 payload = self.site_api.notifications(user_id, limit=20)
                 items = [item for item in dict(payload.get("data") or {}).get("items", []) if isinstance(item, dict)]
-                refs = {
-                    str(item.get("id") or ""): self.state.remember_notification(str(item.get("id") or ""))
-                    for item in items
-                    if str(item.get("id") or "")
-                }
+                ids = [str(item.get("id") or "") for item in items if str(item.get("id") or "")]
+                refs = dict(zip(ids, self.state.remember_notifications(ids)))
                 return notification_list_screen(
                     payload,
                     refs,
@@ -1042,16 +1039,12 @@ class DynamicScreenWorkflows:
         if name.startswith("payment-status:"):
             order_token = name.split(":", 1)[1]
             try:
-                status_payload = self.site_api.payment_status(user_id, order_token)
-                status_payload = self._activate_subscription_from_payment_status(
-                    user_id, order_token, dict(status_payload)
-                )
-                return payment_status_screen(
-                    status_payload,
-                    platform=self.platform,
-                    order_token=order_token,
-                    return_to_bot_enabled=self.payment_return_v1_enabled,
+                return self._payment_status_view(
+                    user_id, order_token, self.site_api.payment_status(user_id, order_token)
                 )
             except SiteApiError as error:
-                return Screen(frame_error(str(error)), home(self.site_url, is_owner=user_id == self.owner_id).keyboard)
+                return Screen(
+                    frame_error(str(error)),
+                    keyboard([button("🔄 بررسی دوباره", action=name, style="primary")]),
+                )
         return self._screen(name, user_id)

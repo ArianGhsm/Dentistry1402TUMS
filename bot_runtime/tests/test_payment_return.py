@@ -62,9 +62,9 @@ class PaymentReturnTests(unittest.TestCase):
             order_token=TOKEN,
             return_to_bot_enabled=True,
         )
-        self.assertNotIn("رسید سایت", status.text)
+        self.assertNotIn("رسید در سایت", str(status.keyboard))
         self.assertNotIn("site.example.test", str(status.keyboard))
-        self.assertIn("بله", status.text)
+        self.assertIn("پرداختت تأیید شد", status.text)
 
     def test_receipt_start_fetches_canonical_status_in_the_same_bot(self) -> None:
         class Site:

@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 from .booklets import RESOURCE_LABELS, course_by_key, session_by_number
 from .persian_datetime import to_persian_digits
-from .ui import Screen, keyboard, native_rich_text
+from .ui import Screen, button, keyboard, native_rich_text
 
 
 DIGEST_HOUR = 22
@@ -86,8 +86,8 @@ def render_daily_content_digest(payload: dict) -> Screen:
     fallback = ["<b><u>📚 گزارش محتوای جدید</u></b>", ""]
     rich = ["<h2>📚 گزارش محتوای جدید</h2>"]
     if not items:
-        fallback.append("<blockquote>از گزارش قبلی تا این لحظه محتوای تازه‌ای به آرشیو آموزشی اضافه نشده است.</blockquote>")
-        rich.append("<blockquote>از گزارش قبلی تا این لحظه محتوای تازه‌ای به آرشیو آموزشی اضافه نشده است.</blockquote>")
+        fallback.append("<blockquote>از گزارش قبلی تا الان محتوای تازه‌ای اضافه نشده است.</blockquote>")
+        rich.append("<blockquote>از گزارش قبلی تا الان محتوای تازه‌ای اضافه نشده است.</blockquote>")
         return Screen(native_rich_text("\n".join(fallback), "".join(rich)), keyboard())
 
     total_fa = to_persian_digits(total)
@@ -124,7 +124,7 @@ def render_daily_content_digest(payload: dict) -> Screen:
             fallback.append(f"<b>{course} · جلسه {session_no}{multiplier}</b>\n{title}")
             rich.append(f"<p><b>{course} · جلسه {session_no}{multiplier}</b><br>{title}</p>")
 
-    return Screen(native_rich_text("\n".join(fallback), "".join(rich)), keyboard())
+    return Screen(native_rich_text("\n".join(fallback), "".join(rich)), keyboard([button("📚 رفتن به جزوات", action="notes")]))
 
 
 def eligible_digest_recipients(directory_payload: dict) -> list[int]:
@@ -136,3 +136,21 @@ def eligible_digest_recipients(directory_payload: dict) -> list[int]:
         if raw.isdigit() and int(raw) > 0:
             ids.add(int(raw))
     return sorted(ids)
+
+
+def split_long_message(text: str, *, limit: int = 3800) -> list[str]:
+    """Cut a busy day's report between lines; Telegram and Bale refuse over 4096."""
+    if len(text) <= limit:
+        return [text]
+    parts: list[str] = []
+    current: list[str] = []
+    size = 0
+    for line in str(text).split("\n"):
+        if current and size + len(line) + 1 > limit:
+            parts.append("\n".join(current).strip())
+            current, size = [], 0
+        current.append(line)
+        size += len(line) + 1
+    if current:
+        parts.append("\n".join(current).strip())
+    return [part for part in parts if part]

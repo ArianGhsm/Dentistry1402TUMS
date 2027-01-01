@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import logging
 import re
 from datetime import datetime, timedelta, timezone
 
 from .ai_booklets import AI_BOOKLET_CONTENT_KIND, AI_BOOKLET_PRICE_RIALS, ai_booklet_offer_ref
 from .booklets import course_by_key, session_by_number
 from .cart import (
+    CART_MAX_ITEMS,
+    CHECKOUT_FAILED_TEXT,
     ai_bulk_discount_summary,
     cart_checkout_request_id,
     cart_item_key,
@@ -31,7 +34,12 @@ from .subscriptions import (
     subscription_identity_from_account,
     utc_iso,
 )
-from .ui import Screen, keyboard, button, payment_created_screen, payment_status_screen
+from .ui import Screen, keyboard, button
+
+# An unpaid order keeps its cart unchanged for an hour (two payable orders for one
+# cart must not exist); a day later its result no longer matters here.
+CART_CHECKOUT_LOCK_SECONDS = 3600
+CART_CHECKOUT_FORGET_SECONDS = 86400
 
 
 class CartAppWorkflows:
@@ -44,62 +52,66 @@ class CartAppWorkflows:
         return commerce_identity_from_account(account), account
 
     def _cart_mutation_blocker(self, user_id: int, subject_key: str) -> Screen | None:
+        """Keep the cart still while its own payment may be open at the gateway."""
         checkout = self.state.latest_bound_commerce_cart_checkout(subject_key)
         if checkout is None or self.site_api is None:
             return None
         order_token = str(checkout.get("orderToken") or "")
         if not order_token:
             return None
+        age = self._checkout_age_seconds(checkout)
+        if age >= CART_CHECKOUT_FORGET_SECONDS:
+            return None
+        if str(checkout.get("platform") or self.platform) != self.platform:
+            # Only the bot that created an order may ask for its result.
+            if age >= CART_CHECKOUT_LOCK_SECONDS:
+                return None
+            other = "بله" if str(checkout.get("platform")) == "bale" else "تلگرام"
+            return Screen(
+                f"<b>🟡 پرداخت این سبد در {other} باز است</b>\n\n"
+                f"نتیجه‌اش را در ربات {other} ببین. اگر پرداخت نکردی، سبد حداکثر تا یک ساعت بعد باز می‌شود.",
+                keyboard([button("🛒 سبد خرید", action="cart"), button("🏠 خانه", action="home")]),
+            )
         try:
             status_payload = dict(self.site_api.payment_status(user_id, order_token))
         except SiteApiError:
+            if age >= CART_CHECKOUT_LOCK_SECONDS:
+                return None
             return Screen(
                 frame_error(
-                    "یک پرداخت قبلی برای این سبد هنوز تعیین تکلیف نشده است؛ "
-                    "برای جلوگیری از ساخت سفارش تکراری فعلاً سبد تغییر نمی‌کند."
+                    "پرداخت قبلی این سبد هنوز روشن نشده و سایت جواب نداد؛ "
+                    "برای اینکه دو بار پول ندهی، سبد فعلاً تغییر نمی‌کند."
                 ),
-                keyboard(
-                    [button("بررسی وضعیت پرداخت", action=f"payment-status:{order_token}", style="primary")],
-                    [button("🏠 خانه", action="home")],
-                ),
+                keyboard([button("🔄 بررسی پرداخت", action=f"payment-status:{order_token}", style="primary")]),
             )
 
         status = str(status_payload.get("status") or "pending")
         if status == "success":
-            status_payload = self._activate_subscription_from_payment_status(
-                user_id,
-                order_token,
-                status_payload,
-            )
-            return payment_status_screen(
-                status_payload,
-                platform=self.platform,
-                order_token=order_token,
-                return_to_bot_enabled=self.payment_return_v1_enabled,
-            )
-        if status != "pending":
+            return self._payment_status_view(user_id, order_token, status_payload)
+        if status != "pending" or age >= CART_CHECKOUT_LOCK_SECONDS:
             return None
-
-        created_at = str(checkout.get("createdAt") or "").strip()
-        if created_at:
-            try:
-                created = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
-                if created.tzinfo is None:
-                    created = created.replace(tzinfo=timezone.utc)
-                if (datetime.now(timezone.utc) - created.astimezone(timezone.utc)).total_seconds() >= 3600:
-                    return None
-            except ValueError:
-                pass
-
+        rows = []
+        continue_url = self.state.payment_link(order_token, user_id)
+        if continue_url:
+            rows.append([button("💳 ادامهٔ پرداخت", url=continue_url, style="success")])
+        rows.append([button("🔄 بررسی پرداخت", action=f"payment-status:{order_token}", style="primary")])
+        rows.append([button("🛒 سبد خرید", action="cart"), button("🏠 خانه", action="home")])
         return Screen(
-            "<b>🟡 یک پرداخت برای این سبد در جریان است</b>\n\n"
-            "تا مشخص‌شدن نتیجهٔ این پرداخت، افزودن/حذف محصول و تغییر کد تخفیف قفل است "
-            "تا دو سفارش قابل‌پرداخت برای یک سبد ساخته نشود.",
-            keyboard(
-                [button("بررسی وضعیت پرداخت", action=f"payment-status:{order_token}", style="primary")],
-                [button("↩️ سبد خرید", action="cart"), button("🏠 خانه", action="home")],
-            ),
+            "<b>🟡 پرداخت این سبد هنوز باز است</b>\n\n"
+            "تا نتیجه‌اش معلوم شود سبد تغییر نمی‌کند تا دو بار پول ندهی. "
+            "اگر پرداخت نکردی، حداکثر یک ساعت بعد باز می‌شود.",
+            keyboard(*rows),
         )
+
+    @staticmethod
+    def _checkout_age_seconds(checkout: dict) -> float:
+        try:
+            created = datetime.fromisoformat(str(checkout.get("createdAt") or "").strip().replace("Z", "+00:00"))
+        except ValueError:
+            return 0.0
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+        return (datetime.now(timezone.utc) - created.astimezone(timezone.utc)).total_seconds()
 
     def _cart_offer_snapshot(self, offer: dict, *, item_key: str, kind: str = "offer") -> dict:
         return {
@@ -219,7 +231,7 @@ class CartAppWorkflows:
                     "title": title,
                     "amountRials": AI_BOOKLET_PRICE_RIALS,
                     "available": False,
-                    "reason": "این جزوه قبلاً برای حساب شما فعال شده است.",
+                    "reason": "این جزوه را قبلاً خریده‌ای.",
                 }
             return {
                 "itemKey": key,
@@ -282,7 +294,7 @@ class CartAppWorkflows:
                     "title": title,
                     "amountRials": int(policy.get("monthlyPriceRials") or 0),
                     "available": False,
-                    "reason": "اشتراک این ماه برای حساب شما فعال است.",
+                    "reason": "اشتراک این ماه را داری.",
                 }
             offer = self.state.payment_offer(str(policy.get("offerRef") or ""), require_active=True)
             if offer is None:
@@ -334,6 +346,7 @@ class CartAppWorkflows:
         if commerce_identity is None:
             return {
                 "identityMissing": True,
+                "account": account,
                 "items": [],
                 "version": 0,
                 "subtotalRials": 0,
@@ -343,12 +356,16 @@ class CartAppWorkflows:
             }
 
         cart = self.state.commerce_cart(commerce_identity.subject_key)
+        catalog = None
+        if any(isinstance(item, dict) and item.get("kind") == "ai_booklet" for item in cart.get("items", [])):
+            catalog = self._booklet_catalog(user_id)
         items = [
             self._cart_resolve_descriptor(
                 user_id,
                 dict(descriptor),
                 account=account,
                 commerce_identity=commerce_identity,
+                booklet_catalog=catalog,
             )
             for descriptor in cart.get("items", [])
             if isinstance(descriptor, dict)
@@ -369,7 +386,7 @@ class CartAppWorkflows:
             capacity = int(item.get("capacity") or 0)
             if max_per_user > 0 and int(state.get("successCount") or 0) >= max_per_user:
                 item["available"] = False
-                item["reason"] = "سقف خرید این محصول برای حساب شما تکمیل شده است."
+                item["reason"] = "سقف خریدت از این محصول پر شده است."
             elif max_per_user > 0 and int(state.get("pendingCount") or 0) >= max_per_user:
                 item["available"] = False
                 item["reason"] = "یک پرداخت قبلی برای این محصول هنوز در انتظار نتیجه است."
@@ -442,12 +459,18 @@ class CartAppWorkflows:
                 blocked = self._paid_file_purchase_blocker(user_id, offer)
                 if blocked is not None:
                     return blocked
-        self.state.commerce_cart_add(
-            subject_key=identity.subject_key,
-            student_number=identity.student_number,
-            display_name=identity.display_name,
-            item=descriptor,
-        )
+        try:
+            self.state.commerce_cart_add(
+                subject_key=identity.subject_key,
+                student_number=identity.student_number,
+                display_name=identity.display_name,
+                item=descriptor,
+            )
+        except ValueError:
+            return cart_screen(
+                self._cart_snapshot(user_id),
+                notice=f"سبد حداکثر {to_persian_digits(CART_MAX_ITEMS)} مورد جا دارد؛ اول همین‌ها را پرداخت کن یا یکی را حذف کن.",
+            )
         return cart_added_screen(self._cart_snapshot(user_id), title=title)
 
     def _create_commerce_checkout(
@@ -501,10 +524,8 @@ class CartAppWorkflows:
         if not snapshot.get("discountValid", True):
             return cart_screen(snapshot, notice=str(snapshot.get("discountReason") or "کد تخفیف معتبر نیست."))
 
-        # Recheck delivery prerequisites immediately before payment. A PDF may
-        # have been added earlier when identity data was complete; checkout must
-        # fail closed if the current canonical watermark identity is no longer
-        # sufficient.
+        # Recheck delivery prerequisites immediately before payment; checkout
+        # must fail closed if a paid file is no longer deliverable.
         for descriptor in self.state.commerce_cart(identity.subject_key).get("items", []):
             if not isinstance(descriptor, dict) or str(descriptor.get("kind") or "") != "offer":
                 continue
@@ -541,18 +562,15 @@ class CartAppWorkflows:
                 request_id=request_id,
                 discount=discount,
             )
-            return payment_created_screen(
-                result,
-                platform=self.platform,
-                return_to_bot_enabled=self.payment_return_v1_enabled,
-            )
+            return self._payment_ready_screen(user_id, result)
         except SiteApiError as error:
             if error.code == "PAYMENT_PHONE_REQUIRED":
                 from .ui import payment_phone_required_screen
                 return payment_phone_required_screen()
             return cart_screen(snapshot, notice=str(error))
-        except (TypeError, ValueError) as error:
-            return cart_screen(snapshot, notice=str(error))
+        except (TypeError, ValueError):
+            logging.exception("cart checkout could not be created")
+            return cart_screen(snapshot, notice=CHECKOUT_FAILED_TEXT)
 
     def _handle_cart_dialog_message(
         self,
@@ -592,9 +610,14 @@ class CartAppWorkflows:
                 return True
             self.state.commerce_cart_set_discount(subject_key, str(discount["code"]))
             self.state.clear_dialog(user_id)
+            snapshot = self._cart_snapshot(user_id)
             screen = cart_screen(
-                self._cart_snapshot(user_id),
-                notice="کد تخفیف روی سبد ثبت شد.",
+                snapshot,
+                notice=(
+                    "کد تخفیف روی سبد ثبت شد."
+                    if snapshot.get("discountValid", True)
+                    else str(snapshot.get("discountReason") or "این کد فعلاً روی سبد اعمال نمی‌شود.")
+                ),
             )
             self.api.send(chat_id, screen.text, screen.keyboard)
             return True
@@ -618,7 +641,16 @@ class CartAppWorkflows:
         normalized = text.translate(
             str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
         )
-        digits = re.sub(r"[^0-9]", "", normalized)
+        digits = ""
+        if step != "expiry":
+            digits = re.sub(r"[\s,٬،.٪%\u200c]|تومان|تومن|درصد", "", normalized)
+            if re.fullmatch(r"[0-9]{1,12}", digits) is None:
+                screen = Screen(
+                    frame_error("فقط عدد بفرست؛ مثلاً ۲۰ یا ۵۰٬۰۰۰."),
+                    discount_new_prompt_screen(step, payload).keyboard,
+                )
+                self.api.send(chat_id, screen.text, screen.keyboard)
+                return True
 
         if step == "amount":
             value = int(digits or 0)
@@ -689,9 +721,10 @@ class CartAppWorkflows:
                     actor_user_id=user_id,
                     actor_platform=self.platform,
                 )
-            except (TypeError, ValueError, RuntimeError) as error:
+            except (TypeError, ValueError, RuntimeError):
+                logging.exception("discount code could not be created")
                 screen = Screen(
-                    frame_error(str(error)),
+                    frame_error("کد تخفیف ساخته نشد؛ مقدارها را بررسی کن و دوباره امتحان کن."),
                     discount_new_prompt_screen(step, payload).keyboard,
                 )
                 self.api.send(chat_id, screen.text, screen.keyboard)
@@ -720,12 +753,12 @@ class CartAppWorkflows:
             )
         if self.platform != "telegram":
             return Screen(
-                "✅ دسترسی‌های سبد فعال شده‌اند. فایل‌های محافظت‌شده فقط از تلگرام ارسال می‌شوند.",
+                "✅ خریدهایت فعال شد. فایل‌ها را از ربات تلگرام بگیر.",
                 keyboard([button("🏠 خانه", action="home")]),
             )
         if self.media_dispatcher is None:
             return Screen(
-                frame_error("صف ارسال محافظت‌شده فعلاً در دسترس نیست."),
+                frame_error("ارسال فایل فعلاً ممکن نیست؛ چند دقیقه بعد دوباره امتحان کن."),
                 keyboard([button("بررسی دوباره", action=f"cart-deliver:{order_token}"), button("🏠 خانه", action="home")]),
             )
 
@@ -764,15 +797,15 @@ class CartAppWorkflows:
 
         queued = sum(status == "queued" for status in statuses)
         duplicate = sum(status == "duplicate" for status in statuses)
-        deferred = sum(status in {"full", "rate-limited", "cooldown"} for status in statuses)
+        deferred = sum(status in {"full", "rate-limited", "cooldown", "unavailable"} for status in statuses)
         failed = sum(status in {"missing", "denied"} for status in statuses)
         lines = [
             "<b>📥 ارسال خریدهای سبد</b>",
             "",
-            f"در صف امن: <b>{to_persian_digits(queued)}</b>",
+            f"در حال ارسال: <b>{to_persian_digits(queued)}</b>",
         ]
         if duplicate:
-            lines.append(f"از قبل در صف: <b>{to_persian_digits(duplicate)}</b>")
+            lines.append(f"از قبل در راه: <b>{to_persian_digits(duplicate)}</b>")
         if deferred:
             lines.append(f"نیازمند تلاش دوباره: <b>{to_persian_digits(deferred)}</b>")
         if failed:
@@ -780,12 +813,12 @@ class CartAppWorkflows:
         lines.extend(
             (
                 "",
-                "<blockquote>فایل‌ها به همان ترتیب سبد، با بررسی دوبارهٔ مجوز و بدون ارسال موازیِ تکراری وارد صف می‌شوند.</blockquote>",
+                "<blockquote>فایل‌ها پشت سر هم همین‌جا می‌رسند.</blockquote>",
             )
         )
         rows = []
         if deferred or failed:
-            rows.append([button("↻ تلاش برای باقی‌مانده‌ها", action=f"cart-deliver:{order_token}", style="primary")])
+            rows.append([button("🔄 ارسال بقیهٔ فایل‌ها", action=f"cart-deliver:{order_token}", style="primary")])
         rows.append([button("جزئیات پرداخت", action=f"payment-status:{order_token}")])
         rows.append([button("🏠 خانه", action="home")])
         return Screen("\n".join(lines), keyboard(*rows))

@@ -42,7 +42,7 @@ try {
     $botState = Join-Path $restoreRoot "runtime\dent-bot\state.sqlite3"
     if (-not (Test-Path -LiteralPath $botEnv -PathType Leaf)) { throw "Verified backup has no Telegram configuration." }
     if (-not (Test-Path -LiteralPath $botState -PathType Leaf)) { throw "Verified backup has no Telegram state." }
-    & tar -C $root -czf $codeBundle dent_bot requirements-bot-pdf.txt
+    & tar -C $root -czf $codeBundle dent_bot
     if ($LASTEXITCODE -ne 0) { throw "Telegram code bundle creation failed." }
 
     $sshOptions = @(
@@ -125,10 +125,9 @@ fi
 if ! id dentbot >/dev/null 2>&1; then
   useradd --system --home-dir /nonexistent --shell /usr/sbin/nologin dentbot
 fi
-if ! command -v qpdf >/dev/null 2>&1 || ! command -v pdftotext >/dev/null 2>&1 || \
-   ! dpkg-query -W -f='${Status}' python3-venv 2>/dev/null | grep -q 'install ok installed'; then
+if ! dpkg-query -W -f='${Status}' python3-venv 2>/dev/null | grep -q 'install ok installed'; then
   apt-get update
-  apt-get install -y --no-install-recommends python3 python3-venv qpdf poppler-utils
+  apt-get install -y --no-install-recommends python3 python3-venv
 fi
 getent group dentcommerce >/dev/null 2>&1 || groupadd --system dentcommerce
 usermod -a -G dentcommerce dentbot
@@ -136,22 +135,17 @@ test -s /var/lib/integrated-dent/shared/payment-offers.sqlite3
 install -d -m 0755 /opt/integrated-dent/releases /opt/integrated-dent/telegram
 install -d -m 0755 "$release_root"
 tar -xzf "${prefix}.code.tar.gz" -C "$release_root"
-test -r "$release_root/dent_bot/assets/fonts/B_Nazanin_Bold.ttf"
 chown -R root:root "$release_root"
 find "$release_root" -type d -exec chmod 0755 {} +
 find "$release_root" -type f -exec chmod 0644 {} +
 if ! test -x "$venv_root/bin/python"; then
   python3 -m venv "$venv_root"
 fi
-"$venv_root/bin/python" -m pip install --disable-pip-version-check --no-input --requirement "$release_root/requirements-bot-pdf.txt"
-"$venv_root/bin/python" -m pip uninstall --yes pikepdf >/dev/null 2>&1 || true
 chown -R root:root "$venv_root"
 find "$venv_root" -type d -exec chmod 0755 {} +
 find "$venv_root" -type f -exec chmod 0644 {} +
 find "$venv_root/bin" -maxdepth 1 -type f -exec chmod 0755 {} +
 "$venv_root/bin/python" -m compileall -q "$release_root/dent_bot"
-"$venv_root/bin/python" -c 'import pymupdf'
-qpdf --version >/dev/null
 ln -sfn "$release_root" "$current_link"
 activated=1
 
@@ -178,6 +172,7 @@ sed -i \
   -e '/^DENT_BOT_BOOKLET_MEDIA_WORKERS=/d' \
   -e '/^DENT_BOT_BOOKLET_MEDIA_QUEUE_SIZE=/d' \
   -e '/^DENT_BOT_BOOKLET_ACCESS_MODE=/d' \
+  -e '/^DENT_BOT_BOOKLET_FINGERPRINT_KEY=/d' \
   -e '/^DENT_BOT_BOOKLET_WATERMARK_FONT=/d' \
   -e '/^DENT_BOT_BOOKLET_TEMP_ROOT=/d' \
   -e '/^DENT_BOT_BOOKLET_QPDF_BINARY=/d' \
@@ -192,9 +187,6 @@ sed -i \
   -e '/^DENT_BOT_BOOKLET_RATE_MAX_REQUESTS=/d' \
   -e '/^DENT_BOT_BOOKLET_SAME_DOCUMENT_COOLDOWN_SECONDS=/d' \
   /etc/integrated-dent/dent-bot.env
-if ! grep -q '^DENT_BOT_BOOKLET_FINGERPRINT_KEY=' /etc/integrated-dent/dent-bot.env; then
-  printf '\nDENT_BOT_BOOKLET_FINGERPRINT_KEY=%s\n' "$(openssl rand -hex 32)" >> /etc/integrated-dent/dent-bot.env
-fi
 booklet_source_title="$(printf '%s' '2KzYstmI2Ycg2K7YtdmI2LXbjCB8INiv2YbYr9in2YbigIzZvtiy2LTaqduMINiq2YfYsdin2YYg27HbtNuw27I=' | base64 -d)"
 printf '\n%s\n' \
   'DENT_BOT_PAYMENT_OFFERS_DB=/var/lib/integrated-dent/shared/payment-offers.sqlite3' \
@@ -212,15 +204,8 @@ printf '\n%s\n' \
   'DENT_BOT_BOOKLET_MEDIA_WORKERS=1' \
   'DENT_BOT_BOOKLET_MEDIA_QUEUE_SIZE=48' \
   'DENT_BOT_BOOKLET_ACCESS_MODE=all-authenticated' \
-  "DENT_BOT_BOOKLET_WATERMARK_FONT=$release_root/dent_bot/assets/fonts/B_Nazanin_Bold.ttf" \
   'DENT_BOT_BOOKLET_TEMP_ROOT=/var/lib/integrated-dent/dent-bot/tmp/booklets' \
-  'DENT_BOT_BOOKLET_QPDF_BINARY=/usr/bin/qpdf' \
   'DENT_BOT_BOOKLET_MAX_DOWNLOAD_BYTES=20971520' \
-  'DENT_BOT_BOOKLET_PDF_NORMALIZER=none' \
-  'DENT_BOT_BOOKLET_RASTER_DPI=180' \
-  'DENT_BOT_BOOKLET_RASTER_JPEG_QUALITY=88' \
-  'DENT_BOT_BOOKLET_MAX_OUTPUT_BYTES=51380224' \
-  'DENT_BOT_BOOKLET_PROCESSING_TIMEOUT_SECONDS=300' \
   'DENT_BOT_BOOKLET_ORPHAN_MAX_AGE_SECONDS=3600' \
   'DENT_BOT_BOOKLET_RATE_WINDOW_SECONDS=60' \
   'DENT_BOT_BOOKLET_RATE_MAX_REQUESTS=12' \

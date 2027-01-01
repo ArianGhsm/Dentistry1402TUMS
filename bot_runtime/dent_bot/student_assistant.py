@@ -40,7 +40,7 @@ def challenge_caption(*, connector: str, expires_at: str) -> str:
     expiry_line = f"\nاعتبار: <b>{rendered_expiry}</b>" if rendered_expiry else ""
     return (
         f"<b>🔐 کپچای {label}</b>\n\n"
-        "کد داخل تصویر را فقط با <b>Reply به همین پیام</b> بفرست. "
+        "کد داخل تصویر را در پاسخ (<b>Reply</b>) به همین پیام بفرست. "
         "پاسخ یک‌بار مصرف است و فقط همان عملیات نیمه‌تمام را ادامه می‌دهد."
         f"{expiry_line}\n\n"
         "<blockquote>رمز حساب یا کد ورود را در چت نفرست.</blockquote>"

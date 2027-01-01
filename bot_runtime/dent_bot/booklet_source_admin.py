@@ -3,6 +3,9 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import os
+import sys
+import time
 
 from .api import TelegramBotApi
 from .app import DentBotApp
@@ -12,6 +15,51 @@ from .config import load_settings
 from .protected_media import ProtectedMediaDispatcher
 from .site_api import SiteApiClient
 from .state import BotState
+
+
+SOURCE_SYNC_FORWARD_TIMEOUT_SECONDS = 30
+
+
+def source_sync_chat_id(owner_id: int) -> int:
+    """Chat that receives the temporary forward used to read a source post.
+
+    Defaults to the owner's private chat. Set DENT_BOT_SOURCE_SYNC_CHAT_ID to a
+    private chat or channel where the bot can post, so these temporary copies
+    never appear in the owner's own chat.
+    """
+    raw = os.getenv("DENT_BOT_SOURCE_SYNC_CHAT_ID", "").strip()
+    try:
+        value = int(raw) if raw else 0
+    except ValueError:
+        value = 0
+    return value or int(owner_id)
+
+
+def _delete_temporary_message(api: TelegramBotApi, chat_id: int, message_id: int) -> bool:
+    """Delete a temporary forward, retrying a few times; report whether it went."""
+    for attempt in range(3):
+        try:
+            api.call("deleteMessage", {"chat_id": int(chat_id), "message_id": int(message_id)})
+            return True
+        except Exception:
+            if attempt < 2:
+                time.sleep(1.0 + attempt)
+    print(
+        json.dumps({"warning": "temporary-forward-not-deleted", "messageId": int(message_id)}),
+        file=sys.stderr,
+    )
+    return False
+
+
+def message_needs_bot_file_id(state: BotState, source_chat_id: int, message_id: int) -> bool:
+    """True when an active route of this post still has no Bot API file_id."""
+    with state._lock:
+        row = state.connection.execute(
+            "SELECT COUNT(*) FROM protected_media_sources "
+            "WHERE source_chat_id=? AND source_message_id=? AND active=1 AND file_id=''",
+            (int(source_chat_id), int(message_id)),
+        ).fetchone()
+    return bool(row and int(row[0] or 0) > 0)
 
 
 def _decode_caption(value: str) -> str:
@@ -47,7 +95,7 @@ def sync_existing_source_message(
             "message_id": int(message_id),
             "protect_content": True,
             "disable_notification": True,
-        }) or {})
+        }, timeout=SOURCE_SYNC_FORWARD_TIMEOUT_SECONDS) or {})
         temporary_message_id = int(forwarded.get("message_id") or 0)
         if temporary_message_id <= 0:
             raise RuntimeError("Source synchronization did not return a temporary message")
@@ -65,13 +113,7 @@ def sync_existing_source_message(
         )
     finally:
         if temporary_message_id > 0:
-            try:
-                api.call("deleteMessage", {
-                    "chat_id": int(owner_id),
-                    "message_id": temporary_message_id,
-                })
-            except Exception:
-                pass
+            _delete_temporary_message(api, int(owner_id), temporary_message_id)
 
 
 def register_source_metadata(
@@ -135,6 +177,11 @@ def main() -> int:
     hydrate = subparsers.add_parser("hydrate-existing")
     hydrate.add_argument("--message-id", required=True, type=int)
     hydrate.add_argument("--source-channel-id", type=int, default=0)
+    hydrate.add_argument(
+        "--only-if-missing",
+        action="store_true",
+        help="skip the temporary forward when every active route already has a Bot API file_id",
+    )
     register = subparsers.add_parser("register-existing")
     register.add_argument("--message-id", required=True, type=int)
     register.add_argument("--source-channel-id", type=int, default=0)
@@ -249,20 +296,10 @@ def main() -> int:
                 api=api,
                 state=state,
                 authorize=app.booklet_access_allowed,
-                identity_provider=site_api.booklet_watermark_identity,
-                fingerprint_key=settings.booklet_fingerprint_key,
-                watermark_font=settings.booklet_watermark_font,
-                temp_root=settings.booklet_temp_root,
-                qpdf_binary=settings.booklet_qpdf_binary,
-                max_download_bytes=settings.booklet_max_download_bytes,
+                original_booklet_delivery=os.getenv("DENT_BOT_ORIGINAL_BOOKLET_DELIVERY", "").strip() == "1",
+                original_booklet_source_chat_id=int(settings.booklet_source_channel_id),
                 workers=1,
                 max_queue=4,
-                pdf_normalizer=settings.booklet_pdf_normalizer,
-                raster_dpi=settings.booklet_raster_dpi,
-                raster_jpeg_quality=settings.booklet_raster_jpeg_quality,
-                max_output_bytes=settings.booklet_max_output_bytes,
-                processing_timeout_seconds=settings.booklet_processing_timeout_seconds,
-                orphan_max_age_seconds=settings.booklet_orphan_max_age_seconds,
                 rate_window_seconds=settings.booklet_rate_window_seconds,
                 rate_max_requests=settings.booklet_rate_max_requests,
                 same_document_cooldown_seconds=settings.booklet_same_document_cooldown_seconds,
@@ -308,10 +345,15 @@ def main() -> int:
                 mime_type=str(args.mime_type),
                 allowed_kinds=policy.allowed_kinds,
             )
+            needs_file_id = (
+                count > 0
+                and message_needs_bot_file_id(state, policy.channel_id, int(args.message_id))
+            )
             print(json.dumps({
                 "success": count > 0,
                 "messageId": int(args.message_id),
                 "routes": count,
+                "needsFileId": needs_file_id,
             }, separators=(",", ":")))
             return 0 if count > 0 else 2
         finally:
@@ -334,7 +376,7 @@ def main() -> int:
                 api=api,
                 state=state,
                 source_channel_id=policy.channel_id,
-                owner_id=settings.owner_id,
+                owner_id=source_sync_chat_id(settings.owner_id),
                 message_id=int(args.message_id),
                 catalog=catalog,
                 caption_override=(
@@ -359,14 +401,20 @@ def main() -> int:
         api = TelegramBotApi(settings.token, proxy_url=settings.telegram_proxy_url)
         state = BotState(settings.state_db, payment_offers_path=settings.payment_offers_db)
         temporary_message_id = 0
+        sync_chat_id = source_sync_chat_id(settings.owner_id)
         try:
+            if args.only_if_missing and not message_needs_bot_file_id(
+                state, policy.channel_id, int(args.message_id)
+            ):
+                print(json.dumps({"success": True, "routes": 0, "skipped": "file-id-present"}, separators=(",", ":")))
+                return 0
             forwarded = dict(api.call("forwardMessage", {
-                "chat_id": settings.owner_id,
+                "chat_id": sync_chat_id,
                 "from_chat_id": policy.channel_id,
                 "message_id": int(args.message_id),
                 "protect_content": True,
                 "disable_notification": True,
-            }) or {})
+            }, timeout=SOURCE_SYNC_FORWARD_TIMEOUT_SECONDS) or {})
             temporary_message_id = int(forwarded.get("message_id") or 0)
             media = dict(
                 forwarded.get("document")
@@ -379,10 +427,7 @@ def main() -> int:
                 raise RuntimeError("Historical source did not expose reusable Bot API file metadata")
             if not temporary_message_id:
                 raise RuntimeError("Historical source hydration did not return a temporary message")
-            api.call("deleteMessage", {
-                "chat_id": settings.owner_id,
-                "message_id": temporary_message_id,
-            })
+            _delete_temporary_message(api, sync_chat_id, temporary_message_id)
             temporary_message_id = 0
             updated = state.update_protected_media_file(
                 policy.channel_id,
@@ -398,13 +443,7 @@ def main() -> int:
             return 0
         finally:
             if temporary_message_id:
-                try:
-                    api.call("deleteMessage", {
-                        "chat_id": settings.owner_id,
-                        "message_id": temporary_message_id,
-                    })
-                except Exception:
-                    pass
+                _delete_temporary_message(api, sync_chat_id, temporary_message_id)
             state.close()
             api.close()
 
