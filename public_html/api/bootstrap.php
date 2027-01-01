@@ -331,7 +331,11 @@ function dent_json_response(array $payload, int $statusCode = 200): void
 
     $contentEncoding = '';
     $acceptEncoding = (string) ($_SERVER['HTTP_ACCEPT_ENCODING'] ?? '');
-    if (strlen($json) >= 1024 && stripos($acceptEncoding, 'gzip') !== false && function_exists('gzencode')) {
+    /* Left plain for a browser that takes brotli: nginx compresses it then, to
+       about half the size gzip gives for the large lists. */
+    $webServerCompresses = preg_match('/\bbr\b/i', $acceptEncoding) === 1
+        && stripos((string) ($_SERVER['SERVER_SOFTWARE'] ?? ''), 'nginx') !== false;
+    if (!$webServerCompresses && strlen($json) >= 1024 && stripos($acceptEncoding, 'gzip') !== false && function_exists('gzencode')) {
         $compressed = gzencode($json, 5);
         if (is_string($compressed) && $compressed !== '') {
             $json = $compressed;

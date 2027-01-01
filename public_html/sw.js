@@ -1,4 +1,4 @@
-const APP_VERSION = "20270101-parts1";
+const APP_VERSION = "20270101-pieces1";
 const STATIC_CACHE = "dent1402-static-" + APP_VERSION;
 const PAGE_CACHE = "dent1402-pages-" + APP_VERSION;
 const MAX_PAGE_CACHE_ENTRIES = 40;

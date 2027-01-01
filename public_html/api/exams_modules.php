@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/exams_bank_helpers.php';
+require_once __DIR__ . '/exams_pieces.php';
 
 function dent_exams_require_optional_module(string $filename): void
 {

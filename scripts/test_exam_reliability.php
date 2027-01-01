@@ -9,6 +9,7 @@ putenv('DENT_STORAGE_ROOT=' . $root . '/storage');
 putenv('DENT_SERVER_ONLY_ROOT=' . $root . '/server-only');
 
 require_once __DIR__ . '/../public_html/api/exams_store.php';
+require_once __DIR__ . '/../public_html/api/exams_pieces.php';
 
 function check(bool $ok, string $label): void
 {
@@ -34,6 +35,31 @@ $full = dent_exams_bank();
 check(!is_file($root . '/storage/cache/exams_bank_junk.bin'), 'caches of earlier releases are removed');
 check(count(glob($root . '/storage/cache/exams_bank_v2_*.bin') ?: []) === 2, 'full bank and light index are cached');
 $indexCourses = $index['catalogs']['shared']['courses'];
+
+// Every exam of the bank leaves the server in pieces under 24 KB that join to the same questions.
+$largest = 0;
+$allJoin = true;
+$severalPieces = 0;
+foreach ($full['catalogs']['shared']['courses'] as $course) {
+    foreach ($course['exams'] as $exam) {
+        $questions = array_values($exam['questions'] ?? []);
+        $answer = ['success' => true, 'course' => ['title' => 'x'], 'exam' => $exam, 'viewer' => null];
+        $joined = [];
+        $from = 0;
+        $pieces = 0;
+        do {
+            $piece = dent_exams_piece_of_answer($answer, $from);
+            $joined = array_merge($joined, $piece['exam']['questions']);
+            $largest = max($largest, dent_exams_compressed_size($piece));
+            $pieces++;
+            $from = $piece['exam']['questionsNext'];
+        } while ($from !== null && $pieces < 100);
+        $severalPieces += $pieces > 1 ? 1 : 0;
+        $allJoin = $allJoin && $joined === $questions && ($exam['slug'] ?? '') !== '';
+    }
+}
+check($severalPieces > 5 && $allJoin, 'large exams join back to exactly their questions');
+check($largest <= 24000, 'no piece of an exam is larger than 24 KB');
 $sameCounts = true;
 $emptyQuestions = 0;
 foreach ($full['catalogs']['shared']['courses'] as $slug => $course) {

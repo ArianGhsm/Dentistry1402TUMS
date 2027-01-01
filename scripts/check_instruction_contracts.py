@@ -42,6 +42,7 @@ ALLOWED_EXAMS_CORE_REQUIRES = {
     "exams_home_highlights.php",
     "exams_home_highlights_index.php",
     "exams_modules.php",
+    "exams_pieces.php",
     "exams_store.php",
 }
 

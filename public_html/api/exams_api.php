@@ -2977,12 +2977,16 @@ if ($action === 'exam') {
         ]);
     }
 
-    dent_json_response([
+    $examAnswer = [
         'success' => true,
         'course' => $coursePayload,
         'exam' => dent_exams_api_exam_payload($examsStore, $paymentsStore, $catalogKey, $course, $exam, $user),
         'viewer' => $user ? dent_public_user($user) : null,
-    ]);
+    ];
+    if ((string) ($_GET['pieces'] ?? '') === '1') {
+        $examAnswer = dent_exams_piece_of_answer($examAnswer, (int) ($_GET['from'] ?? 0));
+    }
+    dent_json_response($examAnswer);
 }
 
 if ($action === 'saveFlags') {
