@@ -2,10 +2,15 @@ from __future__ import annotations
 
 import html
 import re
+import unicodedata
+from datetime import datetime, timezone
 from typing import Any
 
-from .persian_datetime import to_persian_digits
-from .ui import Screen, button, keyboard, native_rich_text
+from .persian_datetime import format_jalali_datetime, parse_datetime, to_persian_digits
+from .ui import Screen, button, keyboard
+
+HAMIAD_COURSE_ACTION = "hamiad:course:{}"
+_LMS_URL = "https://lms.tums.ac.ir"
 
 
 CANONICAL_HOME_ROWS: tuple[tuple[tuple[str, str], ...], ...] = (
@@ -44,15 +49,19 @@ def status_marker(state: object) -> tuple[str, str]:
 
 
 def canonical_home_screen(*, is_owner: bool, cart_count: int = 0) -> Screen:
-    rows = [[button(label, action=action) for label, action in row] for row in CANONICAL_HOME_ROWS]
+    # «همیاد» opens the owner's own university session, so only the owner sees it.
+    rows = [
+        [button(label, action=action) for label, action in row]
+        for row in CANONICAL_HOME_ROWS
+        if is_owner or row[0][1] != "hamiad-center"
+    ]
     if cart_count > 0:
-        rows.insert(2, [button(f"🛒 سبد خرید ({to_persian_digits(cart_count)})", action="cart", style="primary")])
+        rows.insert(len(rows) - 3, [button(f"🛒 سبد خرید ({to_persian_digits(cart_count)})", action="cart", style="primary")])
     if is_owner:
         rows.append([button("🛠 مدیریت ربات", action="admin", style="primary")])
     return Screen(
         "<b>دنت‌یار | ورودی ۱۴۰۲</b>\n\n"
-        "سرویس موردنظرت را از منوی زیر انتخاب کن.\n"
-        "اطلاعات شخصی فقط از حساب متصل و منبع رسمی نمایش داده می‌شود.",
+        "کجا بریم؟ یکی از بخش‌های زیر را انتخاب کن.",
         keyboard(*rows),
     )
 
@@ -60,14 +69,14 @@ def canonical_home_screen(*, is_owner: bool, cart_count: int = 0) -> Screen:
 def owner_management_screen() -> Screen:
     return Screen(
         "<b>🛠 مدیریت ربات</b>\n\n"
-        "مدیریت سرویس‌های ربات، عملیات کلاس و مسیرهای داخلی ربات.",
+        "یکی از بخش‌های مدیریت را انتخاب کن.",
         keyboard(
             [button("🖥 وضعیت سرویس‌ها", action="system-status"), button("🗂 مدیریت امور کلاس", action="c3:owner")],
             [button("🧭 مرکز همیاد", action="hamiad-center"), button("💳 پرداخت‌ها", action="admin-payments")],
             [button("📈 آمار فروش جزوات", action="booklet-sales", style="primary")],
             [button("📊 مدیریت نمرات", action="admin-grades"), button("✏️ درخواست‌های مشخصات", action="profile-edit-requests")],
             [button("🔗 اتصال حساب‌ها", action="identity-mappings")],
-            [button("↩️ بازگشت", action="home")],
+            [button("🏠 خانه", action="home")],
         ),
     )
 
@@ -89,7 +98,7 @@ def service_status_screen(payload: dict[str, Any] | None, *, api_failed: bool = 
         marker, label = status_marker(item.get("state"))
         name = html.escape(str(item.get("label") or "سرویس"))
         lines.append(f"{marker} <b>{name}</b> · {label}")
-    lines.extend(("", "وضعیت‌ها فقط بر اساس بررسی واقعی همین درخواست نمایش داده می‌شوند."))
+    lines.extend(("", "این وضعیت همین الان بررسی شد."))
     return Screen(
         "\n".join(lines),
         keyboard(
@@ -106,7 +115,7 @@ def navid_center_screen(response: dict[str, Any], *, site_url: str = "https://de
         "<blockquote>🔐 اتصال و مدیریت نشست فقط در سایت انجام می‌شود.</blockquote>",
         keyboard(
             [button("🔐 ورود و مشاهده درس‌ها", url=site_url.rstrip("/") + "/hamiad/", style="primary")],
-            [button("↩️ بازگشت", action="home")],
+            [button("🏠 خانه", action="home")],
         ),
     )
 
@@ -119,180 +128,273 @@ def _hamiad_title(raw: object) -> str:
     return html.escape(to_persian_digits(text)[:110])
 
 
-def hamiad_overview_screen(data: dict[str, Any], *, site_url: str) -> Screen:
-    connected = bool(data.get("connected"))
-    courses = [x for x in data.get("courses", []) if isinstance(x, dict)]
-    tasks = [x for x in data.get("assignments", []) if isinstance(x, dict)]
-    resources = max(0, int(data.get("resources") or 0))
-    stale = bool(data.get("stale"))
-    if not connected and not courses:
-        text = (
+def _hamiad_course_name(raw: object) -> str:
+    """Only the course, without its teacher, for a button (plain text)."""
+    name = html.unescape(_hamiad_title(raw)).split(" - ")[0].strip()
+    return name[:40] or "درس"
+
+
+def _hamiad_task_title(raw: object, limit: int = 90) -> str:
+    text = " ".join(str(raw or "").split())
+    while text and unicodedata.combining(text[0]):
+        text = text[1:]
+    return to_persian_digits(text[:limit]) or "تکلیف"
+
+
+def _count(value: object) -> int:
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _dicts(data: dict[str, Any], key: str) -> list[dict[str, Any]]:
+    return [item for item in data.get(key) or [] if isinstance(item, dict)]
+
+
+def _hamiad_counts(resources: int, tasks: int) -> str:
+    parts = []
+    if resources:
+        parts.append(f"{to_persian_digits(resources)} فایل")
+    if tasks:
+        parts.append(f"{to_persian_digits(tasks)} تکلیف")
+    return " · ".join(parts)
+
+
+def _hamiad_footer(data: dict[str, Any], saved_at: float, note: str) -> str:
+    """When these facts were read, and whether anything is missing."""
+    lines = []
+    if saved_at > 0:
+        rendered = format_jalali_datetime(datetime.fromtimestamp(saved_at, timezone.utc).isoformat())
+        if rendered:
+            lines.append(f"🕓 آخرین بررسی همیاد: {rendered}")
+    if note:
+        lines.append(note)
+    elif not data.get("connected"):
+        lines.append("⚠️ اتصال همیاد قطع شده است. این اطلاعات ذخیره‌شده است؛ برای تازه شدنش دوباره وارد شو.")
+    elif data.get("stale"):
+        lines.append("⚠️ همیاد جواب نداد؛ این آخرین اطلاعات ذخیره‌شده است. اگر تکرار شد، دوباره وارد شو.")
+    elif data.get("partial"):
+        lines.append("⚠️ جزئیات بعضی تکلیف‌ها تازه نشد؛ اطلاعات قبلی‌شان مانده است.")
+    return "\n".join(lines)
+
+
+def _hamiad_login_rows(data: dict[str, Any]) -> list[list[dict]]:
+    if data.get("connected") and not data.get("stale"):
+        return []
+    return [[button("🔐 ورود دوباره به همیاد", action="hamiad:login", style="primary")]]
+
+
+def _hamiad_state(data: dict[str, Any]) -> str:
+    raw = str(data.get("submissionStatus") or "")
+    handed_in = re.search(r"تحویل\s*داده\s*شده|ارسال\s*شده|ثبت\s*شده|submitted", raw, re.IGNORECASE)
+    if handed_in and not re.search(r"\bnot\s+submitted|\bno\s+submission|نشده|هیچ|عدم", raw, re.IGNORECASE):
+        return "submitted"
+    return str(data.get("submissionWindowStatus") or data.get("dueStatus") or "unknown")
+
+
+def _hamiad_task_order(task: dict[str, Any]) -> tuple[int, float]:
+    """Work that is still open first, by deadline; finished work after it, newest first."""
+    due = parse_datetime(task.get("deadlineAt"))
+    stamp = due.timestamp() if due is not None else 0.0
+    if _hamiad_state(task) in {"submitted", "overdue", "closed"}:
+        return 1, -stamp
+    return 0, stamp or float("inf")
+
+
+def hamiad_overview_screen(
+    data: dict[str, Any], *, site_url: str, saved_at: float = 0.0, note: str = "",
+) -> Screen:
+    courses = _dicts(data, "courses")
+    tasks = sorted(_dicts(data, "assignments"), key=_hamiad_task_order)
+    site_button = button("🌐 همیاد در سایت", url=site_url.rstrip("/") + "/hamiad/")
+    if not data.get("connected") and not courses:
+        return Screen(
             "<b>🎓 همیاد | ترم ۷</b>\n\n"
-            "<blockquote>🔐 نشست دانشگاه متصل نیست یا منقضی شده است. "
-            "از سایت دوباره وارد شو تا درس‌ها و تکالیف بررسی شوند.</blockquote>"
+            "به حساب همیاد وصل نیستم. یک بار وارد شو تا درس‌ها و تکلیف‌ها را بخوانم.",
+            keyboard(
+                [button("🔐 ورود به همیاد", action="hamiad:login", style="primary")],
+                [button("🔄 بررسی دوباره", action="hamiad:refresh:center"), site_button],
+                [button("🏠 خانه", action="home")],
+            ),
         )
+    parts = [
+        "<b>🎓 همیاد | ترم ۷</b>",
+        f"📚 <b>{to_persian_digits(len(courses))}</b> درس · "
+        f"📎 <b>{to_persian_digits(_count(data.get('resources')))}</b> فایل · "
+        f"⏰ <b>{to_persian_digits(len(tasks))}</b> تکلیف",
+    ]
+    open_tasks = [task for task in tasks if _hamiad_task_order(task)[0] == 0]
+    if open_tasks:
+        first = open_tasks[0]
+        parts.append(
+            f"📌 <b>{html.escape(_hamiad_task_title(first.get('title')))}</b>\n"
+            f"<blockquote>{_hamiad_assignment_timing(first)}</blockquote>"
+        )
+        if len(open_tasks) > 1:
+            parts.append(f"و {to_persian_digits(len(open_tasks) - 1)} تکلیف باز دیگر.")
     else:
-        provenance = ("⚠️ آخرین اطلاعات ذخیره‌شده؛ همگام‌سازی تازه انجام نشد."
-                      if stale else ("⚠️ بعضی جزئیات تازه‌سازی نشد؛ دادهٔ قبلی حفظ شده است."
-                                    if data.get("partial") else "اطلاعات از حساب متصل همیاد همگام‌سازی شده‌اند."))
-        text = (
-            "<b>🎓 همیاد | ترم ۷</b>\n\n"
-            f"<blockquote>📚 درس‌ها: <b>{to_persian_digits(len(courses))}</b>\n"
-            f"📎 منابع: <b>{to_persian_digits(resources)}</b>\n"
-            f"⏰ تکالیف: <b>{to_persian_digits(len(tasks))}</b></blockquote>\n\n"
-            + provenance
-        )
+        parts.append("تکلیف بازی نداری.")
+    footer = _hamiad_footer(data, saved_at, note)
+    if footer:
+        parts.append(footer)
     return Screen(
-        text,
+        "\n\n".join(parts),
         keyboard(
-            [button("📚 درس‌های ترم ۷", action="hamiad:courses:0", style="primary"),
-             button("⏰ تکالیف و مهلت‌ها", action="hamiad:tasks:0")],
-            [button("↻ تازه‌سازی", action="hamiad-center"),
-             button("🔐 ورود با کپچا", action="hamiad:login")],
-            [button("🌐 پنل همیاد", url=site_url.rstrip("/") + "/hamiad/")],
-            [button("↩️ امور کلاس", action="class-operations"),
-             button("🏠 خانه", action="home")],
+            [button("📚 درس‌ها", action="hamiad:courses:0", style="primary"),
+             button("⏰ تکلیف‌ها", action="hamiad:tasks:0", style="primary")],
+            *_hamiad_login_rows(data),
+            [button("🔄 تازه‌سازی", action="hamiad:refresh:center"), site_button],
+            [button("🏠 خانه", action="home")],
         ),
     )
 
 
-def hamiad_courses_screen(data: dict[str, Any], *, page: int = 0) -> Screen:
-    courses = [x for x in data.get("courses", []) if isinstance(x, dict)]
-    page_size = 5
-    page = max(0, min(page, max(0, (len(courses) - 1) // page_size)))
-    rows = courses[page * page_size:(page + 1) * page_size]
-    parts = [
-        "<b>📚 درس‌های همیاد | ترم ۷</b>",
-        f"<blockquote>{to_persian_digits(len(courses))} درس در سامانهٔ متصل</blockquote>",
-    ]
-    buttons = []
-    for number, course in enumerate(rows, page * page_size + 1):
-        title = _hamiad_title(course.get("title"))
-        count = max(0, int(course.get("resourceCount") or 0))
-        tasks = max(0, int(course.get("assignmentCount") or 0))
-        parts.extend(("", f"<b>{to_persian_digits(number)}. {title}</b>",
-                      f"<blockquote>📎 {to_persian_digits(count)} منبع · ⏰ {to_persian_digits(tasks)} تکلیف</blockquote>"))
-        buttons.append([button(f"📚 درس {to_persian_digits(number)} | مشاهده", action=f"hamiad:course:{int(course.get('id') or 0)}")])
+def hamiad_courses_screen(
+    data: dict[str, Any], *, page: int = 0, saved_at: float = 0.0, note: str = "",
+) -> Screen:
+    courses = _dicts(data, "courses")
+    filled = [c for c in courses if _count(c.get("resourceCount")) or _count(c.get("assignmentCount"))]
+    empty = [c for c in courses if c not in filled]
+    page_size = 8
+    last_page = max(0, (len(filled) - 1) // page_size)
+    page = max(0, min(page, last_page))
+    parts = ["<b>📚 درس‌های همیاد | ترم ۷</b>"]
     if not courses:
-        parts.append("\nهنوز درسی از ترم جاری در همیاد شناسایی نشده است.")
+        parts.append("هنوز درسی از ترم جاری در همیاد پیدا نشده است.")
+    elif filled:
+        parts.append("درس موردنظرت را انتخاب کن.")
+    if empty and page == last_page:
+        names = "\n".join("• " + html.escape(_hamiad_course_name(c.get("title"))) for c in empty)
+        parts.append(f"<b>هنوز فایل یا تکلیفی ندارند:</b>\n{names}")
+    footer = _hamiad_footer(data, saved_at, note)
+    if footer:
+        parts.append(footer)
+    buttons = [
+        [button(
+            f"{_hamiad_course_name(c.get('title'))} · "
+            + _hamiad_counts(_count(c.get("resourceCount")), _count(c.get("assignmentCount"))),
+            action=HAMIAD_COURSE_ACTION.format(_count(c.get("id"))),
+        )]
+        for c in filled[page * page_size:(page + 1) * page_size]
+    ]
     navigation = []
     if page > 0:
         navigation.append(button("◀ صفحهٔ قبل", action=f"hamiad:courses:{page - 1}"))
-    if (page + 1) * page_size < len(courses):
+    if page < last_page:
         navigation.append(button("صفحهٔ بعد ▶", action=f"hamiad:courses:{page + 1}"))
     if navigation:
         buttons.append(navigation)
-    buttons.append([button("⏰ تکالیف", action="hamiad:tasks:0"),
-                    button("↩️ مرکز همیاد", action="hamiad-center")])
-    table = [
-        "<h2>📚 درس‌های همیاد | ترم ۷</h2>",
-        "<table bordered striped compact><tr><th>درس</th><th>منابع</th><th>تکالیف</th></tr>",
-    ]
-    for course in rows:
-        table.append(
-            "<tr><td>" + _hamiad_title(course.get("title")) + "</td>"
-            "<td>" + to_persian_digits(max(0, int(course.get("resourceCount") or 0))) + "</td>"
-            "<td>" + to_persian_digits(max(0, int(course.get("assignmentCount") or 0))) + "</td></tr>"
-        )
-    table.append("</table>")
-    if not rows:
-        table.append("<p>درسی برای ترم جاری شناسایی نشده است.</p>")
-    return Screen(native_rich_text("\n".join(parts), "".join(table)), keyboard(*buttons))
+    buttons.append([button("⏰ تکلیف‌ها", action="hamiad:tasks:0"),
+                    button("🔄 تازه‌سازی", action=f"hamiad:refresh:courses:{page}")])
+    buttons.append([button("↩️ مرکز همیاد", action="hamiad-center")])
+    return Screen("\n\n".join(parts), keyboard(*buttons))
 
 
 def hamiad_course_screen(data: dict[str, Any]) -> Screen:
     course = dict(data.get("course") or {})
-    items = [x for x in data.get("items", []) if isinstance(x, dict)]
+    course_id = _count(course.get("id"))
+    items = _dicts(data, "items")
     resources = [x for x in items if str(x.get("kind")) != "assign"]
     tasks = [x for x in items if str(x.get("kind")) == "assign"]
-    parts = [
-        f"<b>📚 {_hamiad_title(course.get('title'))}</b>",
-        f"<blockquote>📎 {to_persian_digits(len(resources))} منبع · ⏰ {to_persian_digits(len(tasks))} تکلیف</blockquote>",
-    ]
+    parts = [f"<b>📚 {_hamiad_title(course.get('title'))}</b>"]
     if resources:
-        for item in resources[:18]:
-            name = html.escape(to_persian_digits(str(item.get("title") or "بدون عنوان"))[:125])
-            marker = "📂" if item.get("kind") == "folder" else "📎"
-            parts.extend(("", f"{marker} {name}"))
-        if len(resources) > 18:
-            parts.append(f"\nو {to_persian_digits(len(resources) - 18)} منبع دیگر در سایت.")
+        lines = [
+            ("📂 " if item.get("kind") == "folder" else "📎 ")
+            + html.escape(to_persian_digits(str(item.get("title") or "بدون عنوان"))[:125])
+            for item in resources[:30]
+        ]
+        if len(resources) > 30:
+            lines.append(f"و {to_persian_digits(len(resources) - 30)} فایل دیگر در همیاد.")
+        parts.append("\n".join(lines))
     else:
-        parts.extend(("", "برای این درس هنوز فایل یا صفحهٔ آموزشی ثبت نشده است."))
-    buttons = []
-    if tasks:
-        parts.extend(("", "<b>⏰ تکالیف</b>"))
-        for item in tasks[:8]:
-            title = html.escape(to_persian_digits(str(item.get("title") or ""))[:90])
-            parts.append(f"• {title}")
-            buttons.append([button("⏰ " + to_persian_digits(str(item.get("title") or ""))[:34],
-                                   action=f"hamiad:assignment:{int(course.get('id') or 0)}:{int(item.get('id') or 0)}")])
-    buttons.extend([
-        [button("📚 فهرست درس‌ها", action="hamiad:courses:0"),
-         button("↻ تازه‌سازی", action=f"hamiad:course:{int(course.get('id') or 0)}")],
-        [button("↩️ مرکز همیاد", action="hamiad-center")],
-    ])
-    return Screen("\n".join(parts), keyboard(*buttons))
+        parts.append("برای این درس هنوز فایل یا صفحهٔ آموزشی ثبت نشده است.")
+    buttons = [
+        [button("⏰ " + _hamiad_task_title(item.get("title"), 40),
+                action=f"hamiad:assignment:{course_id}:{_count(item.get('id'))}")]
+        for item in tasks[:8]
+    ]
+    if course_id:
+        buttons.append([button("🌐 باز کردن درس در همیاد", url=f"{_LMS_URL}/course/view.php?id={course_id}")])
+    buttons.append([button("↩️ درس‌ها", action="hamiad:courses:0"),
+                    button("🎓 مرکز همیاد", action="hamiad-center")])
+    return Screen("\n\n".join(parts), keyboard(*buttons))
+
+
+def _hamiad_moment(data: dict[str, Any], stem: str) -> str:
+    rendered = format_jalali_datetime(data.get(stem + "At"))
+    return html.escape(rendered or to_persian_digits(str(data.get(stem + "Text") or ""))[:100])
 
 
 def _hamiad_assignment_timing(data: dict[str, Any]) -> str:
     states = {
-        "not_open": "هنوز شروع نشده", "open": "مهلت ارسال فعال",
-        "upcoming": "مهلت ارسال فعال", "closed": "دریافت بسته است",
-        "submitted": "ارسال شده", "overdue": "مهلت ارسال پایان یافته",
-        "unknown": "وضعیت نامشخص",
+        "not_open": "هنوز شروع نشده", "open": "باز است و هنوز تحویل نداده‌ای",
+        "upcoming": "باز است و هنوز تحویل نداده‌ای", "closed": "مهلت تمام شده است",
+        "submitted": "تحویل داده‌ای", "overdue": "مهلت تمام شده است",
     }
-    state = str(data.get("submissionWindowStatus") or data.get("dueStatus") or "unknown")
-    opening = html.escape(to_persian_digits(str(data.get("opensText") or "مشخص نشده"))[:100])
-    deadline = html.escape(to_persian_digits(str(data.get("deadlineText") or "مشخص نشده"))[:100])
-    return f"📅 شروع ارسال: {opening}\n⏳ آخرین مهلت ارسال: {deadline}\n📤 وضعیت: {states.get(state, 'وضعیت نامشخص')}"
+    opening, deadline = _hamiad_moment(data, "opens"), _hamiad_moment(data, "deadline")
+    lines = []
+    if opening:
+        lines.append(f"📅 شروع ارسال: {opening}")
+    lines.append(f"⏳ آخرین مهلت ارسال: {deadline or 'در همیاد مشخص نشده'}")
+    lines.append(f"📤 وضعیت: {states.get(_hamiad_state(data), 'در همیاد مشخص نشده')}")
+    return "\n".join(lines)
 
 
-def hamiad_tasks_screen(data: dict[str, Any], *, page: int = 0) -> Screen:
-    tasks = [x for x in data.get("assignments", []) if isinstance(x, dict)]
+def hamiad_tasks_screen(
+    data: dict[str, Any], *, page: int = 0, saved_at: float = 0.0, note: str = "",
+) -> Screen:
+    tasks = sorted(_dicts(data, "assignments"), key=_hamiad_task_order)
     page_size = 6
-    page = max(0, min(page, max(0, (len(tasks) - 1) // page_size)))
-    subset = tasks[page * page_size:(page + 1) * page_size]
-    parts = [
-        "<b>⏰ تکالیف همیاد | ترم ۷</b>",
-        f"<blockquote>تعداد تکالیف شناسایی‌شده: <b>{to_persian_digits(len(tasks))}</b></blockquote>"
-    ]
-    buttons = []
-    if data.get("stale"):
-        parts.extend(("", "<blockquote>⚠️ اطلاعات ذخیره‌شدهٔ قبلی؛ همگام‌سازی جدید انجام نشده است. برای اطلاعات تازه دوباره متصل شو.</blockquote>"))
-    elif data.get("partial") or any(bool(x.get("detailStale")) for x in tasks):
-        parts.extend(("", "<blockquote>⚠️ برخی جزئیات از آخرین اطلاعات معتبر نمایش داده می‌شوند.</blockquote>"))
+    last_page = max(0, (len(tasks) - 1) // page_size)
+    page = max(0, min(page, last_page))
+    parts = ["<b>⏰ تکلیف‌های همیاد | ترم ۷</b>"]
     if not tasks:
-        parts.extend(("", "در حال حاضر هیچ تکلیفی در دروس ترم ۷ حساب متصل ثبت نشده است.",
-                      "", "↻ برای بررسی تغییرات، تازه‌سازی را انتخاب کن."))
-    for task in subset:
-        title = html.escape(to_persian_digits(str(task.get("title") or "تکلیف"))[:90])
-        course = _hamiad_title(task.get("courseTitle"))
-        meta = f"📚 {course}\n{_hamiad_assignment_timing(task)}"
-        parts.extend(("", f"📌 <b>{title}</b>", f"<blockquote>{meta}</blockquote>"))
-        buttons.append([button("جزئیات تکلیف", action=f"hamiad:assignment:{int(task.get('courseId') or 0)}:{int(task.get('id') or 0)}")])
+        parts.append("فعلاً هیچ تکلیفی در درس‌های ترم ۷ ثبت نشده است.")
+    buttons = []
+    for task in tasks[page * page_size:(page + 1) * page_size]:
+        title = _hamiad_task_title(task.get("title"))
+        parts.append(
+            f"📌 <b>{html.escape(title)}</b>\n"
+            f"<blockquote>📚 {_hamiad_title(task.get('courseTitle'))}\n{_hamiad_assignment_timing(task)}</blockquote>"
+        )
+        buttons.append([button(
+            "📌 " + title[:40], action=f"hamiad:assignment:{_count(task.get('courseId'))}:{_count(task.get('id'))}",
+        )])
+    footer = _hamiad_footer(data, saved_at, note)
+    if footer:
+        parts.append(footer)
     nav = []
     if page > 0:
-        nav.append(button("◀ قبل", action=f"hamiad:tasks:{page - 1}"))
-    if (page + 1) * page_size < len(tasks):
-        nav.append(button("بعد ▶", action=f"hamiad:tasks:{page + 1}"))
+        nav.append(button("◀ صفحهٔ قبل", action=f"hamiad:tasks:{page - 1}"))
+    if page < last_page:
+        nav.append(button("صفحهٔ بعد ▶", action=f"hamiad:tasks:{page + 1}"))
     if nav:
         buttons.append(nav)
-    buttons.extend([[button("↻ تازه‌سازی", action=f"hamiad:tasks:{page}"),
-                     button("📚 درس‌ها", action="hamiad:courses:0")],
-                    [button("↩️ مرکز همیاد", action="hamiad-center")]])
-    return Screen("\n".join(parts), keyboard(*buttons))
+    buttons.extend([
+        [button("📚 درس‌ها", action="hamiad:courses:0"),
+         button("🔄 تازه‌سازی", action=f"hamiad:refresh:tasks:{page}")],
+        [button("↩️ مرکز همیاد", action="hamiad-center")],
+    ])
+    return Screen("\n\n".join(parts), keyboard(*buttons))
 
 
 def hamiad_assignment_screen(data: dict[str, Any]) -> Screen:
-    title = html.escape(to_persian_digits(str(data.get("title") or "تکلیف"))[:120])
-    desc = html.escape(to_persian_digits(str(data.get("description") or ""))[:950])
+    title = html.escape(_hamiad_task_title(data.get("title"), 120))
+    description = html.escape(to_persian_digits(str(data.get("description") or ""))[:950])
     grading = html.escape(to_persian_digits(str(data.get("gradingStatus") or ""))[:140])
-    stale_notice = ("⚠️ این جزئیات ذخیره‌شدهٔ قبلی‌اند و هنوز از همیاد تازه‌سازی نشده‌اند.\n\n"
-                    if data.get("detailStale") or data.get("stale") else "")
-    text = (f"<b>⏰ {title}</b>\n\n" + stale_notice
-            + f"<blockquote>{_hamiad_assignment_timing(data)}"
-            + (f"\n📋 وضعیت تصحیح: {grading}" if grading else "")
-            + "</blockquote>"
-            + (f"\n\n📝 {desc}" if desc else "\n\nتوضیحی در صفحهٔ تکلیف ثبت نشده است."))
-    return Screen(text, keyboard([button("⏰ فهرست تکالیف", action="hamiad:tasks:0")],
-                                 [button("↩️ مرکز همیاد", action="hamiad-center")]))
+    details = _hamiad_assignment_timing(data)
+    remaining = str(data.get("remainingText") or "")
+    if _hamiad_state(data) == "submitted" and "تحویل" in remaining:
+        details += "\n🕓 " + html.escape(to_persian_digits(remaining)[:120])
+    if grading:
+        details += f"\n📋 تصحیح: {grading}"
+    parts = [f"<b>⏰ {title}</b>", f"<blockquote>{details}</blockquote>"]
+    if data.get("detailStale") or data.get("stale"):
+        parts.append("⚠️ همیاد جواب نداد؛ این آخرین اطلاعات ذخیره‌شده است.")
+    parts.append(f"📝 {description}" if description else "در همیاد توضیحی برای این تکلیف نوشته نشده است.")
+    rows = []
+    if _count(data.get("id")):
+        rows.append([button("🌐 باز کردن تکلیف در همیاد", url=f"{_LMS_URL}/mod/assign/view.php?id={_count(data.get('id'))}")])
+    rows.append([button("↩️ تکلیف‌ها", action="hamiad:tasks:0"), button("🎓 مرکز همیاد", action="hamiad-center")])
+    return Screen("\n\n".join(parts), keyboard(*rows))

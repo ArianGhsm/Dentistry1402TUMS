@@ -259,8 +259,8 @@ class AiBookletTests(unittest.TestCase):
             ai_owned_sessions=set(),
         )
         rows = screen.keyboard["inline_keyboard"]
-        self.assertIn("خرید همه جزوه‌های منتشرشده · ۲", rows[0][0]["text"])
-        self.assertIn("انتخاب چند جلسه برای خرید", rows[1][0]["text"])
+        self.assertIn("خرید هر ۲ جزوهٔ هوش مصنوعی · ۷۸٬۰۰۰ تومان", rows[0][0]["text"])
+        self.assertIn("انتخاب جلسه‌ها برای خرید", rows[1][0]["text"])
         self.assertIn("۲۰٪", str(screen.text))
         self.assertIn("۳۰٪", str(screen.text))
         self.assertIn("v1:ai-all:diagnostic-dentistry-3", rows[0][0]["callback_data"])
@@ -334,6 +334,10 @@ class AiBookletTests(unittest.TestCase):
                     20,
                     CATALOG,
                 )
+                self.assertIn("مبلغ نهایی", str(screen.text))
+                self.assertEqual(site.payments, [])
+                self.assertIn("v1:ai-checkout", str(screen.keyboard))
+                screen = app._booklet_screen_for_action("ai-checkout", 20, CATALOG)
                 self.assertIn("پرداخت", str(screen.text))
                 bulk_payment = site.payments[-1][1]
                 self.assertEqual(len(bulk_payment["items"]), 2)
@@ -506,7 +510,7 @@ class AiBookletTests(unittest.TestCase):
                     20,
                     CATALOG,
                 )
-                self.assertIn("هزینهٔ این جزوه", screen.text)
+                self.assertIn("💳 قیمت", screen.text)
                 self.assertIn("۳۹٬۰۰۰ تومان", screen.text)
             finally:
                 state.close()

@@ -256,7 +256,7 @@ class StudentAssistantCaptchaTests(unittest.TestCase):
                         student_assistant_v1_enabled=True,
                     )
                     screen = app._dynamic_screen("assistant-action:startFood", 20, request_id="callback-1")
-                    self.assertIn("کپچای تغذیه", screen.text)
+                    self.assertIn("تصویر امنیتی تغذیه", screen.text)
                     self.assertEqual(len(api.photos), 1)
                     self.assertEqual(state.integration_challenge(20)["connector"], "food")
                 finally:

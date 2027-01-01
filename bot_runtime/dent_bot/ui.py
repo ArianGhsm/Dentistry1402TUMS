@@ -62,14 +62,14 @@ def required_channel_membership_screen(channel_username: str, *, check_unavailab
     if re.fullmatch(r"[A-Za-z0-9_]{5,64}", username) is None:
         raise ValueError("Required Telegram channel username is invalid")
     status = (
-        "بررسی عضویت فعلاً از تلگرام پاسخ نگرفت؛ برای حفظ دسترسی امن، ربات باز نشد."
+        "تلگرام الان جواب نداد؛ چند لحظه بعد دوباره «بررسی عضویت» را بزن."
         if check_unavailable
-        else "هنوز عضویت این حساب در کانال تأیید نشده است."
+        else "هنوز عضو کانال نیستی."
     )
     return Screen(
         frame(
             "🔒 عضویت در کانال الزامی است",
-            f"برای استفاده از هر بخش ربات، ابتدا عضو @{username} شو و سپس دکمهٔ بررسی عضویت را بزن.",
+            f"اول عضو کانال @{username} شو، بعد «بررسی عضویت» را بزن.",
             status,
         ),
         keyboard(
@@ -232,7 +232,7 @@ def exam_screen(payload: dict, *, site_url: str, is_owner: bool) -> Screen:
     if is_owner and kind != "owner":
         rows.append([button("⚙️ مدیریت آزمون‌ها", action="exam-owner")])
     fallback = _safe_exam_url(view.get("siteUrl")) or f"{site_url}/exams/"
-    rows.append([button("نسخه کامل سایت", url=fallback), button("🏠 منوی اصلی", action="home")])
+    rows.append([button("نسخه کامل سایت", url=fallback), button("🏠 خانه", action="home")])
     return Screen("\n".join(lines), keyboard(*rows))
 
 
@@ -248,7 +248,7 @@ def notification_list_screen(payload: dict, refs: dict[str, str], *, platform: s
     items = [item for item in data.get("items", []) if isinstance(item, dict)]
     unread_count = max(0, int(summary.get("unreadCount") or 0))
     lines = [
-        "<b>🔔 مرکز اعلان‌ها</b>",
+        "<b>🔔 اعلان‌ها</b>",
         "",
         f"<blockquote>{to_persian_digits(unread_count)} خوانده‌نشده · "
         f"{to_persian_digits(len(items))} اعلان اخیر</blockquote>",
@@ -263,14 +263,14 @@ def notification_list_screen(payload: dict, refs: dict[str, str], *, platform: s
         marker = "🔵" if item.get("unread") else "✓"
         rows.append([button(f"{marker} {title[:32]}", action=f"notification:{ref}")])
     if not rows:
-        lines.extend(("", "فعلاً اعلانی برای حساب شما نیست."))
+        lines.extend(("", "فعلاً اعلانی نداری."))
     elif len(items) > 6:
-        lines.extend(("", "۶ اعلان تازه‌تر اینجا نمایش داده می‌شود؛ آرشیو کامل در سایت است."))
+        lines.extend(("", "فقط ۶ اعلان تازه‌تر اینجاست؛ بقیه در سایت است."))
     rows.append([
         button("↻ تازه‌سازی", action="notifications", style="primary"),
         button("⚙️ تنظیمات", url=f"{site_url}/account/#account-notifications"),
     ])
-    rows.append([button("🏠 منوی اصلی", action="home")])
+    rows.append([button("🏠 خانه", action="home")])
     return Screen("\n".join(lines), keyboard(*rows))
 
 
@@ -284,7 +284,8 @@ def notification_detail_screen(
     show_mark_read: bool = True,
 ) -> Screen:
     title = html.escape(str(item.get("title") or "اعلان"))
-    body = html.escape(str(item.get("body") or ""))[:2800]
+    raw_body = str(item.get("body") or "")
+    body = html.escape(raw_body[:2800].rstrip()) + (" … ادامه در سایت" if len(raw_body) > 2800 else "")
     date_text = notification_time(item.get("effectiveAt"), platform)
     lines = [f"<b>🔔 {title}</b>"]
     if date_text:
@@ -309,7 +310,7 @@ def notification_detail_screen(
         rows.append([button(label, action=f"notification-action:{ref}:{action_ref}", style=style)])
     status_row: list[dict] = []
     if show_mark_read:
-        status_row.append(button("✓ مشاهده شد", action=f"notification-read:{ref}", style="success"))
+        status_row.append(button("✓ خواندم", action=f"notification-read:{ref}", style="success"))
     if is_owner:
         status_row.append(button("👁 آمار", action=f"notification-audience:{ref}"))
     if status_row:
@@ -348,7 +349,7 @@ def notification_audience_screen(payload: dict, ref: str, *, platform: str) -> S
                 button("↻ تازه‌سازی", action=f"notification-audience:{ref}", style="primary"),
                 button("‹ اعلان", action=f"notification:{ref}"),
             ],
-            [button("🏠 منوی اصلی", action="home")],
+            [button("🏠 خانه", action="home")],
         ),
     )
 
@@ -385,7 +386,7 @@ def account_screen(
     onboarding_profile: dict | None = None,
     booklet_profile: dict | None = None,
 ) -> Screen:
-    home_row = [button("🏠 منوی اصلی", action="home")]
+    home_row = [button("🏠 خانه", action="home")]
     platform_label = "بله" if platform == "bale" else "تلگرام"
     if linked_user:
         name = html.escape(str(linked_user.get("name") or "کاربر سایت"))
@@ -435,9 +436,9 @@ def account_screen(
             if special_roles:
                 booklet_lines.append("مسئولیت: <b>" + html.escape("، ".join(special_roles)) + "</b>")
             subscription = (
-                "رایگان · فعال‌سازی خودکار ماهانه"
+                "رایگان · هر ماه خودکار فعال می‌شود"
                 if booklet.get("freeSubscriptionEligible") is True
-                else "۱۵۰٬۰۰۰ تومان در ماه"
+                else "با پرداخت ماهانه"
             )
             booklet_lines.append(f"اشتراک جزوات: <b>{subscription}</b>")
         booklet_block = (
@@ -449,21 +450,21 @@ def account_screen(
             dis_lines.extend([
                 f"<code>{html.escape(dis_number)}</code>",
                 "",
-                "🔐 رمز پیش‌فرض شما پیش از تغییر رمز DIS: <code>111</code> (سه عدد یک)",
+                "🔐 اگر رمز DIS را عوض نکرده باشی: <code>111</code>",
             ])
         else:
             dis_lines.append("ثبت نشده")
         dis_block = "\n".join(dis_lines)
         return Screen(
             f"<b>👤 حساب من</b>\n\n{name}\n<blockquote>{role} · متصل به {platform_label}</blockquote>"
-            + (f"\n\n{details}\n\n<blockquote>مشخصات آموزشی با تأیید مالک تغییر می‌کنند؛ شماره موبایل فقط با کد پیامکی ثبت یا تغییر می‌کند.</blockquote>" if details else "")
+            + (f"\n\n{details}\n\n<blockquote>تغییر مشخصات با تأیید مدیر انجام می‌شود و تغییر موبایل با کد پیامکی.</blockquote>" if details else "")
             + booklet_block
             + f"\n\n{dis_block}",
             keyboard(
-                [button("📊 مشاهده نمرات", action="grades", style="primary")],
+                [button("📊 نمرات", action="grades", style="primary")],
                 [button("📱 ثبت / تغییر شماره موبایل", action="phone-enroll", style="success")],
-                [button("✏️ می‌خواهید ویرایش کنید؟", action="profile-edit")],
-                [button("مدیریت حساب سایت", url=f"{site_url}/account/")],
+                [button("✏️ درخواست ویرایش مشخصات", action="profile-edit")],
+                [button("🌐 حساب من در سایت", url=f"{site_url}/account/")],
                 home_row,
             ),
         )
@@ -500,10 +501,10 @@ def account_screen(
         )
     identity_state = dict(identity_state or {})
     return Screen(
-        frame("🔒 احراز هویت لازم است", f"حساب {platform_label} هنوز به سایت متصل نیست.", "تأیید دستی غیرفعال است؛ از OTP سایت یا ورود امن سایت استفاده کن."),
+        frame("🔒 اول وارد حسابت شو", f"{platform_label} تو هنوز به حساب سایت وصل نیست.", "با کد پیامکی یا از داخل سایت وارد شو."),
         keyboard(
-            [button("ورود با OTP سایت", action="class-auth", style="success")],
-            [button("اتصال امن از سایت", action="link-account", style="primary")],
+            [button("📱 ورود با کد پیامکی", action="class-auth", style="success")],
+            [button("🌐 ورود از سایت", action="link-account", style="primary")],
             [button("بررسی اتصال", action="check-link")],
         ),
     )
@@ -512,7 +513,7 @@ def account_screen(
 def phone_enrollment_start_screen() -> Screen:
     return Screen(
         "<b>📱 ثبت یا تغییر شماره موبایل</b>\n\n"
-        "شماره موبایل خودت را بفرست. بعد از ارسال کد پیامکی، شماره فقط با OTP تأیید می‌شود و همان شماره برای پرداخت‌های ربات استفاده خواهد شد.\n\n"
+        "شماره موبایل خودت را بفرست. یک کد پیامک می‌شود؛ بعد از تأیید، پرداخت‌های ربات هم با همین شماره انجام می‌شود.\n\n"
         "<blockquote>نمونه: ۰۹۱۲۱۲۳۴۵۶۷</blockquote>",
         keyboard([button("انصراف", action="phone-enroll-cancel", style="danger")]),
     )
@@ -533,11 +534,11 @@ def phone_enrollment_otp_screen(phone_masked: str) -> Screen:
 def payment_phone_required_screen() -> Screen:
     return Screen(
         "<b>📱 شماره موبایل برای پرداخت لازم است</b>\n\n"
-        "برای ساخت لینک پرداخت، ابتدا شماره موبایل را ثبت و با کد پیامکی تأیید کن. بعد از تأیید، دوباره خرید را بزن.",
+        "درگاه بانک شماره موبایلت را می‌خواهد. آن را یک بار ثبت کن و بعد دوباره خرید را بزن.",
         keyboard(
             [button("📱 ثبت شماره موبایل", action="phone-enroll", style="success")],
             [button("👤 حساب من", action="account")],
-            [button("🏠 منوی اصلی", action="home")],
+            [button("🏠 خانه", action="home")],
         ),
     )
 
@@ -554,14 +555,14 @@ def profile_edit_fields_screen() -> Screen:
         [button("انصراف", action="account", style="danger")],
     ]
     return Screen(
-        "<b>✏️ درخواست ویرایش مشخصات</b>\n\nبخشی را انتخاب کن. مقدار فعلی تا زمان تأیید مالک هیچ تغییری نمی‌کند.",
+        "<b>✏️ درخواست ویرایش مشخصات</b>\n\nکدام بخش را می‌خواهی عوض کنی؟ تغییر بعد از تأیید مدیر اعمال می‌شود.",
         keyboard(*rows),
     )
 
 
 def profile_edit_prompt_screen(field_label: str) -> Screen:
     return Screen(
-        f"<b>ویرایش {html.escape(field_label)}</b>\n\nمقدار پیشنهادی را بفرست. درخواست برای مالک ارسال می‌شود و فقط پس از تأیید او اعمال خواهد شد.",
+        f"<b>ویرایش {html.escape(field_label)}</b>\n\nمقدار درست را بفرست. بعد از تأیید مدیر اعمال می‌شود.",
         keyboard([button("انصراف", action="profile-edit-cancel", style="danger")]),
     )
 
@@ -587,7 +588,7 @@ def profile_edit_requests_screen(payload: dict) -> Screen:
             ])
     if not items:
         lines.extend(("", "درخواستی وجود ندارد."))
-    rows.extend(([button("تازه‌سازی", action="profile-edit-requests")], [button("🏠 منوی اصلی", action="home")]))
+    rows.extend(([button("↻ تازه‌سازی", action="profile-edit-requests")], [button("🏠 خانه", action="home")]))
     return Screen("\n".join(lines), keyboard(*rows))
 
 
@@ -598,7 +599,7 @@ def owner_identity_mappings_screen(payload: dict, *, platform: str) -> Screen:
         f"<b>🔗 اتصال حساب‌های {platform_label}</b>",
         "",
         f"اتصال‌های قطعی ثبت‌شده: <b>{len(mappings)}</b>",
-        "<blockquote>اتصال تازه یا جایگزین فقط با OTP سایت یا ورود امن همان دانشجو ساخته می‌شود؛ تأیید و اتصال دستی غیرفعال است.</blockquote>",
+        "<blockquote>اتصال تازه را خود دانشجو با کد پیامکی یا ورود سایت می‌سازد.</blockquote>",
     ]
     rows: list[list[dict]] = []
     for index, item in enumerate(mappings[:25], 1):
@@ -620,8 +621,8 @@ def owner_identity_mappings_screen(payload: dict, *, platform: str) -> Screen:
     if not mappings:
         lines.extend(("", f"هنوز اتصال {platform_label} ثبت نشده است."))
     rows.extend((
-        [button("تازه‌سازی", action="identity-mappings", style="primary")],
-        [button("بازگشت به مدیریت", action="admin"), button("🏠 منوی اصلی", action="home")],
+        [button("↻ تازه‌سازی", action="identity-mappings", style="primary")],
+        [button("↩️ مدیریت ربات", action="admin"), button("🏠 خانه", action="home")],
     ))
     return Screen("\n".join(lines), keyboard(*rows))
 
@@ -696,7 +697,7 @@ def grades_screen(site_url: str, payload: dict, *, platform: str = "telegram") -
         if omitted:
             lines.extend(("", f"<blockquote>و {to_persian_digits(omitted)} نمرهٔ دیگر در نمای کامل.</blockquote>"))
     else:
-        lines.extend(("", "هنوز نمره‌ای برای حساب شما ثبت نشده است."))
+        lines.extend(("", "هنوز نمره‌ای برایت ثبت نشده است."))
     lines.extend(("", "<blockquote>منبع این اطلاعات کارنامه سایت است و با هر تازه‌سازی دوباره خوانده می‌شود.</blockquote>"))
 
     rich_parts = [
@@ -725,13 +726,13 @@ def grades_screen(site_url: str, payload: dict, *, platform: str = "telegram") -
             )
         rich_parts.append("</table>")
     else:
-        rich_parts.append("<p>هنوز نمره‌ای برای حساب شما ثبت نشده است.</p>")
+        rich_parts.append("<p>هنوز نمره‌ای برایت ثبت نشده است.</p>")
     rich_parts.append("<footer>منبع: کارنامهٔ سایت؛ هر تازه‌سازی مستقیماً از منبع اصلی خوانده می‌شود.</footer>")
     return Screen(
         native_rich_text("\n".join(lines), "".join(rich_parts)),
         keyboard(
             [button("↻ تازه‌سازی", action="grades", style="primary"), button("کارنامه سایت", url=rich_url)],
-            [button("🏠 منوی اصلی", action="home")],
+            [button("🏠 خانه", action="home")],
         ),
     )
 
@@ -788,7 +789,7 @@ def owner_grade_screen(site_url: str) -> Screen:
         "<b>📊 ثبت نمره</b>\n\nبرای ثبت یا ویرایش، پیام را با این قالب بفرست:\n"
         "<code>/setgrade شماره‌دانشجویی | نام درس | سقف | نمره</code>\n\n"
         "<blockquote>نمونه: /setgrade 402… | اندو نظری ۱ | ۲۰ | ۱۸.۵</blockquote>",
-        keyboard([button("مدیریت کامل در سایت", url=f"{site_url}/account/")], [button("🏠 منوی اصلی", action="home")]),
+        keyboard([button("مدیریت کامل در سایت", url=f"{site_url}/account/")], [button("🏠 خانه", action="home")]),
     )
 
 
@@ -814,19 +815,19 @@ def term_subscription_screen(policy: dict, decision: dict, *, term: int = 7) -> 
         end_label = "—"
     reason = str(decision.get("reason") or "")
     if reason == "subscription-not-started":
-        status = "⏳ دسترسی عمومی جزوات تا شروع دوره بسته است"
+        status = "⏳ اشتراک هنوز شروع نشده است"
     elif not effective:
-        status = "🟢 دسترسی فعلی طبق سیاست باز فعال است"
+        status = "🟢 جزوات این ترم برای همه باز است"
     elif mode == "both":
-        status = "✅ اشتراک پرداختی و 🎁 دسترسی رایگان هر دو فعال‌اند"
+        status = "✅ اشتراک این ماه را داری (دسترسی رایگان هم داری)"
     elif mode == "paid":
-        status = "✅ اشتراک این ماه پرداخت شده است"
+        status = "✅ اشتراک این ماه را داری"
     elif mode == "complimentary" and str(decision.get("complimentarySource") or "") == "booklet-system":
-        status = "🎁 اشتراک رایگان سیستم جزوه‌نویسی فعال است"
+        status = "🎁 اشتراکت رایگان است، چون عضو گروه جزوه‌نویسی هستی"
     elif mode == "complimentary":
-        status = "🎁 دسترسی رایگان ثبت‌شده فعال است"
+        status = "🎁 دسترسی رایگان داری"
     else:
-        status = "🔒 برای این ماه دسترسی فعالی ثبت نشده است"
+        status = "🔒 اشتراک این ماه را نداری"
         if reason != "subscription-not-started":
             rows.append([
                 button("⚡ خرید فوری", action=f"term-subscription-buy:{term}", style="success"),
@@ -834,15 +835,17 @@ def term_subscription_screen(policy: dict, decision: dict, *, term: int = 7) -> 
             ])
     rows.extend((
         [button("ℹ️ توضیحات", action=f"term-subscription-info:{term}")],
-        [button("🏠 منوی اصلی", action="home")],
+        [button("🏠 خانه", action="home")],
     ))
     start = to_persian_digits(str(policy.get("activeFromJalali") or "").replace("-", "/"))
     latest = dict(decision.get("latestPayment") or {})
     latest_line = ""
     if latest:
         paid_at = format_jalali_datetime(latest.get("paidAt")) or "—"
-        latest_period = to_persian_digits(str(latest.get("billingPeriod") or "").replace("term", "ترم "))
-        latest_line = f"<b>آخرین پرداخت:</b> {html.escape(paid_at)} · <code>{html.escape(latest_period)}</code>\n"
+        from .subscriptions import billing_period_label  # subscriptions builds on this module
+
+        latest_period = billing_period_label(latest.get("billingPeriod"))
+        latest_line = f"<b>آخرین پرداخت:</b> {html.escape(paid_at)} · {html.escape(latest_period)}\n"
     if reason == "subscription-not-started":
         start_label = "۱ مهر ۱۴۰۵" if str(policy.get("activeFromJalali") or "") == "1405-07-01" else start
         free_system = decision.get("freeSubscriptionEligible") is True
@@ -852,28 +855,27 @@ def term_subscription_screen(policy: dict, decision: dict, *, term: int = 7) -> 
             else f"💳 هزینهٔ ماهانه: <code>{to_persian_digits(price)}</code>"
         )
         activation_line = (
-            "از تاریخ شروع، اشتراک رایگان همان ماه به‌صورت خودکار فعال می‌شود و ویس‌ها، جزوات، پاورها و رفرنس‌های ثبت‌شده در دسترس خواهند بود."
+            "از تاریخ شروع، اشتراک هر ماه خودکار فعال می‌شود و ویس، جزوه، پاور و رفرنس برایت باز است."
             if free_system
-            else "از تاریخ شروع، با پرداخت اشتراک همان ماه، ویس‌ها، جزوات، پاورها و رفرنس‌های ثبت‌شده در دسترس خواهند بود."
+            else "از تاریخ شروع، با اشتراک هر ماه ویس، جزوه، پاور و رفرنس همان ماه برایت باز می‌شود."
         )
         text = (
-            f"<b>🔒 دسترسی جزوات ترم {to_persian_digits(term)}</b>\n\n"
+            f"<b>💳 اشتراک جزوات ترم {to_persian_digits(term)}</b>\n\n"
             f"{status}\n\n"
             f"📅 شروع اشتراک: <b>{html.escape(start_label)}</b>\n"
             f"{payment_line}\n\n"
-            "تا قبل از تاریخ شروع، ویس یا فایل جزوه برای حساب‌های دانشجویی ارسال نمی‌شود. "
             f"{activation_line}\n\n"
-            "<blockquote>اشتراک هر ماه شمسی جداگانه محاسبه می‌شود و فایل‌ها فقط به‌صورت محافظت‌شده ارسال می‌شوند.</blockquote>"
+            "<blockquote>اشتراک برای هر ماه شمسی جداست.</blockquote>"
         )
     else:
         text = (
-            f"<b>🔒 دسترسی جزوات ترم {to_persian_digits(term)}</b>\n\n"
+            f"<b>💳 اشتراک جزوات ترم {to_persian_digits(term)}</b>\n\n"
             f"{status}\n\n"
-            f"<b>دوره:</b> {html.escape(period_label)}\n"
-            f"<b>اعتبار پرداخت:</b> تا پایان {html.escape(end_label)}\n"
-            f"<b>هزینهٔ کامل ماه:</b> <code>{to_persian_digits(price)}</code>\n"
+            f"<b>ماه:</b> {html.escape(period_label)}\n"
+            f"<b>اعتبار:</b> تا پایان {html.escape(end_label)}\n"
+            f"<b>هزینه:</b> {to_persian_digits(price)}\n"
             f"{latest_line}"
-            f"<blockquote>شروع سیاست: {start} · خرید وسط ماه با مبلغ کامل فقط تا پایان همان ماه شمسی معتبر است.</blockquote>"
+            "<blockquote>خرید وسط ماه هم با همین مبلغ است و تا آخر همان ماه اعتبار دارد.</blockquote>"
         )
     return Screen(text, keyboard(*rows))
 
@@ -884,17 +886,15 @@ def term_subscription_info_screen(policy: dict, *, term: int = 7) -> Screen:
     start = "۱ مهر ۱۴۰۵" if start_raw == "1405-07-01" else to_persian_digits(start_raw.replace("-", "/"))
     return Screen(
         f"<b>ℹ️ اشتراک جزوات ترم {to_persian_digits(term)}</b>\n\n"
-        f"📅 شروع دسترسی اشتراکی: <b>{html.escape(start)}</b>\n"
-        f"💳 هزینهٔ هر ماه: <code>{html.escape(price)}</code>\n\n"
-        "پیش از تاریخ شروع، برای حساب‌های دانشجویی ویس یا فایل جزوه ارسال نمی‌شود. "
-        "پس از شروع دوره، هر پرداخت فقط همان ماه شمسی را پوشش می‌دهد و با تأیید درگاه، "
-        "دسترسی به ویس‌ها، جزوات، پاورها و رفرنس‌های ثبت‌شده فعال می‌شود.\n\n"
-        "برای اعضای ثبت‌شدهٔ سیستم جزوه‌نویسی و مسئول اینفوگرافیک، هزینهٔ ماهانه صفر است و دسترسی هر ماه خودکار فعال می‌شود. "
-        "سایر دانشجویان باید اشتراک همان ماه را پرداخت کنند؛ تمدید یا برداشت خودکار برای پرداخت‌های عادی انجام نمی‌شود.\n\n"
-        "<blockquote>همهٔ فایل‌ها با محافظت تلگرام ارسال می‌شوند؛ فایل‌های PDF علاوه بر آن نسخهٔ شخصی‌سازی‌شده و واترمارک‌دار دارند.</blockquote>",
+        f"💳 هزینهٔ هر ماه: <b>{html.escape(price)}</b>\n"
+        f"📅 شروع اشتراک: {html.escape(start)}\n\n"
+        "• با اشتراک، ویس، جزوه، پاور و رفرنس همهٔ جلسه‌ها باز می‌شود.\n"
+        "• هر پرداخت فقط برای همان ماه شمسی است و خودکار تمدید نمی‌شود.\n"
+        "• برای اعضای گروه‌های جزوه‌نویسی و مسئول اینفوگرافیک رایگان است و هر ماه خودکار فعال می‌شود.\n"
+        "• جزوهٔ هوش مصنوعی، دنت‌نوت و مرور سریع جدا فروخته می‌شوند.",
         keyboard(
-            [button("مشاهده وضعیت", action=f"term-subscription:{term}")],
-            [button("🏠 منوی اصلی", action="home")],
+            [button("💳 وضعیت اشتراک من", action=f"term-subscription:{term}")],
+            [button("🏠 خانه", action="home")],
         ),
     )
 
@@ -1047,7 +1047,7 @@ def term_subscription_admin_screen(policy: dict, report: dict) -> Screen:
     )
     return Screen(
         f"<b>📚 اشتراک جزوات ترم {to_persian_digits(term)}</b>\n\n"
-        f"وضعیت سیاست: <b>{'فعال' if enabled else 'باز/غیرفعال'}</b>\n"
+        f"وضعیت: <b>{'فعال' if enabled else 'باز برای همه'}</b>\n"
         f"دورهٔ فعلی: <b>{html.escape(period_label)}</b>\n"
         f"مبلغ: <code>{to_persian_digits(format_rials(policy.get('monthlyPriceRials')))}</code>\n\n"
         f"👥 مشترکین پرداختی: <b>{to_persian_digits(report.get('paidSubscribers', 0))}</b>\n"
@@ -1064,8 +1064,8 @@ def term_subscription_admin_screen(policy: dict, report: dict) -> Screen:
             [button("💰 مبلغ ماهانه", action=f"term-subscription-price:{term}"), button("⚙️ تنظیمات", action=f"term-subscription-settings:{term}")],
             [button("🎁 اعطای رایگان", action=f"term-subscription-grant:{term}", style="success"), button("📋 دسترسی‌های رایگان", action=f"term-subscription-free:{term}")],
             [button("🔎 جستجوی دانشجو", action=f"term-subscription-grant:{term}"), button("📈 آمار فروش", action="booklet-sales-subscriptions")],
-            [button("📤 CSV", action=f"term-subscription-export:{term}:csv"), button("📝 TXT", action=f"term-subscription-export:{term}:txt")],
-            [button("↻ تازه‌سازی", action=f"term-subscription-admin:{term}"), button("مرکز پرداخت‌ها", action="admin-payments")],
+            [button("📤 خروجی اکسل", action=f"term-subscription-export:{term}:csv"), button("📝 خروجی متنی", action=f"term-subscription-export:{term}:txt")],
+            [button("↻ تازه‌سازی", action=f"term-subscription-admin:{term}"), button("↩️ پرداخت‌ها", action="admin-payments")],
         ),
     )
 
@@ -1078,24 +1078,24 @@ def term_subscription_settings_screen(policy: dict) -> Screen:
     return Screen(
         f"<b>⚙️ تنظیمات اشتراک ترم {to_persian_digits(term)}</b>\n\n"
         f"مدل دسترسی: <b>{'اشتراک ماهانه' if mode == 'subscription' else 'باز'}</b>\n"
-        f"اعمال سیاست: <b>{'فعال' if enabled else 'غیرفعال'}</b>\n"
+        f"اجرا: <b>{'فعال' if enabled else 'غیرفعال'}</b>\n"
         f"شروع: <code>{to_persian_digits(str(policy.get('activeFromJalali') or '').replace('-', '/'))}</code>\n"
         f"یادآوری تمدید: <b>{'فعال' if reminders else 'خاموش'}</b>\n\n"
-        "<blockquote>غیرفعال‌کردن سیاست یا تغییر مدل به «باز» فروش اشتراک را متوقف می‌کند و رفتار دسترسی را باز می‌گذارد؛ entitlementهای قبلی حذف نمی‌شوند.</blockquote>",
+        "<blockquote>اگر غیرفعالش کنی یا مدل را «باز» بگذاری، فروش اشتراک می‌ایستد و جزوات برای همه باز می‌شود. اشتراک‌های قبلی پاک نمی‌شوند.</blockquote>",
         keyboard(
-            [button("فعال/غیرفعال", action=f"term-subscription-toggle:{term}")],
-            [button("تغییر مدل باز/اشتراک", action=f"term-subscription-mode:{term}")],
-            [button("روشن/خاموش یادآوری", action=f"term-subscription-reminders:{term}")],
+            [button("غیرفعال‌کردن" if enabled else "فعال‌کردن", action=f"term-subscription-toggle:{term}")],
+            [button("تغییر به «باز»" if mode == "subscription" else "تغییر به «اشتراک ماهانه»", action=f"term-subscription-mode:{term}")],
+            [button("خاموش‌کردن یادآوری" if reminders else "روشن‌کردن یادآوری", action=f"term-subscription-reminders:{term}")],
             [button("💰 تغییر مبلغ", action=f"term-subscription-price:{term}")],
             [button("📅 تغییر تاریخ شروع", action=f"term-subscription-start:{term}")],
-            [button("📚 سیاست ترم‌ها", action="term-access-policies")],
-            [button("بازگشت", action=f"term-subscription-admin:{term}")],
+            [button("📚 دسترسی ترم‌ها", action="term-access-policies")],
+            [button("↩️ بازگشت", action=f"term-subscription-admin:{term}")],
         ),
     )
 
 
 def term_access_policies_screen(policies: list[dict]) -> Screen:
-    lines = ["<b>📚 سیاست دسترسی ترم‌ها</b>", "", "هر ترم یک policy مستقل و قابل تغییر دارد."]
+    lines = ["<b>📚 دسترسی ترم‌ها</b>", "", "دسترسی هر ترم جدا تنظیم می‌شود."]
     rows: list[list[dict]] = []
     for policy in policies:
         term = int(policy.get("term") or 0)
@@ -1106,8 +1106,8 @@ def term_access_policies_screen(policies: list[dict]) -> Screen:
         )
         rows.append([button(f"مدیریت ترم {to_persian_digits(term)}", action=f"term-subscription-admin:{term}")])
     rows.extend((
-        [button("➕ افزودن policy ترم", action="term-access-policy-add", style="success")],
-        [button("مرکز پرداخت‌ها", action="admin-payments")],
+        [button("➕ افزودن ترم", action="term-access-policy-add", style="success")],
+        [button("↩️ پرداخت‌ها", action="admin-payments")],
     ))
     return Screen("\n".join(lines), keyboard(*rows))
 
@@ -1124,13 +1124,13 @@ def complimentary_access_list_screen(items: list[dict], *, term: int = 7) -> Scr
         lines.append("هنوز هیچ دسترسی رایگانی ثبت نشده است.")
     rows.extend((
         [button("🎁 اعطای دسترسی", action=f"term-subscription-grant:{term}", style="success")],
-        [button("بازگشت", action=f"term-subscription-admin:{term}")],
+        [button("↩️ بازگشت", action=f"term-subscription-admin:{term}")],
     ))
     return Screen("\n".join(lines), keyboard(*rows))
 
 
 def complimentary_search_results_screen(candidates: list[dict], *, term: int) -> Screen:
-    lines = [f"<b>🔎 انتخاب دانشجوی ترم {to_persian_digits(term)}</b>", "", "نتیجه فقط از فهرست canonical سایت آمده است."]
+    lines = [f"<b>🔎 انتخاب دانشجوی ترم {to_persian_digits(term)}</b>", "", "نتیجه از فهرست حساب‌های سایت است."]
     rows: list[list[dict]] = []
     for item in candidates[:12]:
         student = str(item.get("studentNumber") or "")
@@ -1168,9 +1168,9 @@ def payment_offers_screen(offers: list[dict], *, states: dict | None = None, pag
     page = max(0, min(int(page), max(0, (len(items) - 1) // page_size)))
     visible = items[page * page_size:(page + 1) * page_size]
     rows: list[list[dict]] = []
-    lines = ["<b>🛍 محصولات</b>", "", "محصول‌های قابل خرید برای حساب شما:"]
+    lines = ["<b>🛍 محصولات</b>", "", "محصول‌هایی که می‌توانی بخری:"]
     for index, item in enumerate(visible, page * page_size + 1):
-        title = str(item.get("title") or "آیتم خرید")
+        title = str(item.get("title") or "محصول")
         price = format_rials(item.get("amountRials"))
         description = html.escape(str(item.get("description") or ""))
         offer_ref = str(item.get("ref") or "")
@@ -1198,15 +1198,16 @@ def payment_offers_screen(offers: list[dict], *, states: dict | None = None, pag
             elif not capacity or remaining > 0:
                 rows.append([button(f"مشاهده و پرداخت · {title[:20]}", action=f"payment-confirm:{offer_ref}", style="success")])
     if not items:
-        lines.extend(("", "در حال حاضر محصول قابل خریدی برای این حساب وجود ندارد."))
+        lines = ["<b>🛍 محصولات</b>", "", "فعلاً محصولی برای خرید نداری.", "جزوه‌ها و اشتراک را از بخش جزوات می‌خری."]
+        rows.append([button("📚 جزوات", action="notes")])
     navigation: list[dict] = []
     if page > 0:
-        navigation.append(button("قبلی", action=f"payments-page:{page - 1}"))
+        navigation.append(button("‹ قبلی", action=f"payments-page:{page - 1}"))
     if (page + 1) * page_size < len(items):
-        navigation.append(button("بعدی", action=f"payments-page:{page + 1}"))
+        navigation.append(button("بعدی ›", action=f"payments-page:{page + 1}"))
     if navigation:
         rows.append(navigation)
-    rows.append([button("🏠 منوی اصلی", action="home")])
+    rows.append([button("🏠 خانه", action="home")])
     return Screen("\n".join(lines), keyboard(*rows))
 
 
@@ -1220,7 +1221,7 @@ def payment_control_center_screen(offers: list[dict], summary: dict | None = Non
     total = dict(data.get("total") or {})
     lines = [
         "<b>💳 مرکز کنترل پرداخت‌ها</b>", "",
-        "<b>📊 خلاصه زنده</b>",
+        "<b>📊 خلاصه</b>",
         f"امروز: <b>{to_persian_digits(today.get('successCount', 0))}</b> پرداخت · <code>{html.escape(format_rials(today.get('receivedRials', 0)))}</code>",
         f"۷ روز: <b>{to_persian_digits(week.get('successCount', 0))}</b> پرداخت · <code>{html.escape(format_rials(week.get('receivedRials', 0)))}</code>",
         f"کل: <b>{to_persian_digits(total.get('successCount', 0))}</b> موفق · <b>{to_persian_digits(total.get('pendingCount', 0))}</b> در انتظار",
@@ -1243,9 +1244,9 @@ def payment_control_center_screen(offers: list[dict], summary: dict | None = Non
             [button("🧾 تراکنش‌ها", action="payment-transactions"), button("🔎 جستجو", action="payment-search")],
             [button("👥 مخاطبان", action="payment-audiences"), button("🏷 کدهای تخفیف", action="discount-codes")],
             [button("📤 خروجی", action="payment-export")],
-            [button("🔔 اعلان‌ها", action="payment-reminders"), button("⚙️ تنظیمات", action="payment-settings")],
+            [button("🔔 یادآوری", action="payment-reminders"), button("⚙️ تنظیمات", action="payment-settings")],
             [button("↻ تازه‌سازی", action="admin-payments")],
-            [button("↩️ مدیریت ربات", action="admin"), button("🏠 منوی اصلی", action="home")],
+            [button("↩️ مدیریت ربات", action="admin"), button("🏠 خانه", action="home")],
         ),
     )
 
@@ -1258,7 +1259,7 @@ def owner_payment_offers_screen(offers: list[dict], *, page: int = 0) -> Screen:
     lines = [
         "<b>📦 محصولات</b>",
         "",
-        "تعریف محصول بین تلگرام و بله مشترک است؛ سفارش‌ها و وضعیت مالی در سایت ثبت می‌شوند.",
+        "محصول‌ها بین تلگرام و بله مشترک‌اند.",
     ]
     rows: list[list[dict]] = []
     for item in visible:
@@ -1272,15 +1273,15 @@ def owner_payment_offers_screen(offers: list[dict], *, page: int = 0) -> Screen:
         lines.extend(("", "هنوز محصول پرداختی مستقلی در ربات ساخته نشده است."))
     navigation: list[dict] = []
     if page > 0:
-        navigation.append(button("قبلی", action=f"payment-products-page:{page - 1}"))
+        navigation.append(button("‹ قبلی", action=f"payment-products-page:{page - 1}"))
     if (page + 1) * page_size < len(items):
-        navigation.append(button("بعدی", action=f"payment-products-page:{page + 1}"))
+        navigation.append(button("بعدی ›", action=f"payment-products-page:{page + 1}"))
     if navigation:
         rows.append(navigation)
     rows.extend((
         [button("📁 فروش فایل", action="payment-file-new", style="success"), button("➕ محصول جدید", action="payment-offer-new")],
-        [button("بازگشت به پرداخت‌ها", action="admin-payments")],
-        [button("🏠 منوی اصلی", action="home")],
+        [button("↩️ پرداخت‌ها", action="admin-payments")],
+        [button("🏠 خانه", action="home")],
     ))
     return Screen("\n".join(lines), keyboard(*rows))
 
@@ -1293,8 +1294,7 @@ def payment_offer_wizard_screen(step: str, payload: dict) -> Screen:
         return Screen(
             "<b>📁 فروش فایل · ۱ از ۵</b>\n\n"
             "فایل را همین‌جا در <b>تلگرام</b> برای ربات بفرست.\n\n"
-            "<blockquote>فایل و PDF، صوت و ویس، ویدئو، تصویر، انیمیشن و سایر فرمت‌هایی که به‌صورت فایل در تلگرام ارسال شوند پشتیبانی می‌شوند. "
-            "PDF برای خریدار شخصی‌سازی می‌شود؛ سایر رسانه‌ها با حفاظت تلگرام تحویل می‌شوند.</blockquote>",
+            "<blockquote>هر نوع فایلی که در تلگرام ارسال شود قبول است. خریدار نمی‌تواند آن را برای دیگران بفرستد.</blockquote>",
             keyboard(cancel),
         )
     if step == "title":
@@ -1331,7 +1331,7 @@ def payment_offer_wizard_screen(step: str, payload: dict) -> Screen:
             f"<b>{'📁' if is_file_sale else '➕'} {label} · {step_text}</b>\n\nچه کسانی این محصول را ببینند؟\n"
             "<blockquote>«دارندگان لینک» در فهرست محصولات دیده نمی‌شود و فقط با لینک امن باز می‌شود.</blockquote>",
             keyboard(
-                [button("همه کاربران احرازشده", action="payment-offer-audience:all", style="success")],
+                [button("همهٔ کاربران ثبت‌نام‌شده", action="payment-offer-audience:all", style="success")],
                 [button("ورودی ۱۴۰۲ دندان‌پزشکی تهران", action="payment-offer-audience:primary")],
                 [button("فقط دارندگان لینک", action="payment-offer-audience:open")],
                 [button("انتخاب افراد / فهرست", action="payment-offer-audience:advanced", style="primary")],
@@ -1428,8 +1428,7 @@ def payment_offer_admin_detail_screen(item: dict, *, bot_username: str, platform
         rows.append([button("👥 ارسال برای مخاطبان", action=f"payment-product-share-preview:{offer_ref}")])
     rows.extend((
         [button("🗄 بایگانی", action=f"payment-offer-delete-confirm:{offer_ref}", style="danger")],
-        [button("بازگشت به محصولات", action="admin-payments")],
-        [button("🏠 منوی اصلی", action="home")],
+        [button("↩️ محصولات", action="payment-products"), button("🏠 خانه", action="home")],
     ))
     deadline = format_jalali_datetime(item.get("expiresAt")) or "بدون مهلت"
     audience = html.escape(audience_label(item.get("audience") or {"mode": "all"}))
@@ -1484,7 +1483,7 @@ def payment_offer_saved_screen(item: dict, *, bot_username: str = "", platform: 
         rows.append([button("📥 تست دریافت فایل", action=f"paid-file-get:{asset_ref}", style="success")])
     if share_url:
         rows.append([button("🔗 لینک خرید", url=share_url, style="primary")])
-    rows.extend(([button("مدیریت محصولات", action="payment-products")], [button("🏠 منوی اصلی", action="home")]))
+    rows.extend(([button("مدیریت محصولات", action="payment-products")], [button("🏠 خانه", action="home")]))
     file_line = ""
     if is_file_sale:
         media_label = html.escape(str(fulfillment.get("mediaLabel") or "فایل"))
@@ -1506,7 +1505,7 @@ def payment_confirm_screen(
     item: dict, *, action_ref: str = "", state: dict | None = None, quantity: int = 0
 ) -> Screen:
     offer_ref = str(item.get("ref") or "")
-    title = html.escape(str(item.get("title") or "آیتم خرید"))
+    title = html.escape(str(item.get("title") or "محصول"))
     unit_amount = max(0, int(item.get("amountRials") or 0))
     amount = html.escape(format_rials(unit_amount))
     product_state = dict(state or {})
@@ -1563,9 +1562,9 @@ def payment_confirm_screen(
                 button(f"⚡ خرید فوری · {amount}", action=create_action, style="success"),
                 button("🛒 افزودن به سبد", action=f"cart-add:{offer_ref}"),
             ])
-    rows.append([button("بازگشت به محصولات", action="payments"), button("🏠 منوی اصلی", action="home")])
+    rows.append([button("↩️ محصولات", action="payments"), button("🏠 خانه", action="home")])
     if paid:
-        status_copy = "✅ سقف خرید این محصول برای حساب شما تکمیل شده است."
+        status_copy = "✅ سقف خریدت از این محصول پر شده است."
     elif capacity and remaining <= 0:
         status_copy = "ظرفیت این محصول تکمیل شده است."
     elif allow_multiple:
@@ -1592,17 +1591,16 @@ def payment_created_screen(
     quantity_line = f"تعداد: <b>{to_persian_digits(quantity)}</b>\n" if quantity > 1 else ""
     rows = [[button("ورود به درگاه پرداخت", url=str(payload.get("redirectUrl") or ""), style="success")]]
     if re.fullmatch(r"[A-Za-z0-9_-]{20,46}", order_token):
-        rows.append([button("بررسی وضعیت پرداخت", action=f"payment-status:{order_token}")])
-    rows.append([button("🏠 منوی اصلی", action="home")])
+        rows.append([button("🔄 بررسی پرداخت", action=f"payment-status:{order_token}")])
+    rows.append([button("🏠 خانه", action="home")])
     completion_copy = (
-        f"پس از پایان درگاه به همین ربات در <b>{platform_label}</b> برمی‌گردی. "
+        f"بعد از پرداخت به همین ربات در {platform_label} برمی‌گردی و نتیجه خودکار اعلام می‌شود."
         if return_to_bot_enabled
-        else "پس از پرداخت، وضعیت سفارش را از همین صفحه بررسی کن. "
+        else "بعد از پرداخت، نتیجه خودکار همین‌جا اعلام می‌شود."
     )
     return Screen(
         f"<b>🟢 سفارش آماده پرداخت است</b>\n\n{quantity_line}مبلغ نهایی\n<blockquote>{amount}</blockquote>\n"
-        + completion_copy
-        + "تأیید نهایی فقط بعد از callback معتبر و بررسی سمت سایت انجام می‌شود.",
+        + completion_copy,
         keyboard(*rows),
     )
 
@@ -1613,13 +1611,14 @@ def payment_status_screen(
     platform: str = "telegram",
     order_token: str = "",
     return_to_bot_enabled: bool = False,
+    continue_url: str = "",
 ) -> Screen:
     labels = {
-        "pending": ("🟡 در انتظار پرداخت", "پرداخت هنوز توسط درگاه تأیید نشده است."),
-        "success": ("🟢 پرداخت موفق", "پرداخت توسط سایت و درگاه تأیید شده است."),
-        "failed": ("🔴 پرداخت ناموفق", "پرداخت تأیید نشد."),
-        "canceled": ("⚪ پرداخت لغوشده", "این سفارش لغو شده است."),
-        "expired": ("⚪ پرداخت منقضی", "مهلت این سفارش پایان یافته است."),
+        "pending": ("🟡 در انتظار پرداخت", "هنوز پرداختی ثبت نشده. اگر همین الان پرداخت کردی، چند لحظه بعد دوباره بررسی کن."),
+        "success": ("🟢 پرداخت موفق", "پرداختت تأیید شد."),
+        "failed": ("🔴 پرداخت ناموفق", "پرداخت انجام نشد. اگر پولی از حسابت کم شده، معمولاً بانک خودش برمی‌گرداند."),
+        "canceled": ("⚪ پرداخت لغو شد", "این سفارش لغو شده است."),
+        "expired": ("⚪ مهلت پرداخت تمام شد", "برای خرید، دوباره سفارش بده."),
     }
     status = str(payload.get("status") or "pending")
     title, description = labels.get(status, labels["pending"])
@@ -1628,15 +1627,17 @@ def payment_status_screen(
     quantity = max(1, int(payload.get("quantity") or 1))
     quantity_line = f"تعداد: <b>{to_persian_digits(quantity)}</b>\n" if quantity > 1 else ""
     rows: list[list[dict]] = []
+    if status == "pending" and continue_url:
+        rows.append([button("💳 ادامهٔ پرداخت", url=continue_url, style="success")])
     if re.fullmatch(r"[A-Za-z0-9_-]{20,46}", order_token) and status == "pending":
-        rows.append([button("بررسی دوباره", action=f"payment-status:{order_token}", style="primary")])
+        rows.append([button("🔄 بررسی پرداخت", action=f"payment-status:{order_token}", style="primary")])
     if not return_to_bot_enabled:
         result_url = _safe_exam_url(payload.get("resultUrl"))
         if result_url:
-            rows.append([button("مشاهده رسید سایت", url=result_url, style="primary")])
+            rows.append([button("🧾 رسید در سایت", url=result_url, style="primary")])
     rows.extend((
         [button("🛍 محصولات", action="payments")],
-        [button("🏠 منوی اصلی", action="home")],
+        [button("🏠 خانه", action="home")],
     ))
     completion_copy = f"نتیجهٔ این خرید در همان ربات <b>{platform_label}</b> نمایش داده می‌شود."
     item_title = html.escape(str(payload.get("title") or "خرید"))
@@ -1648,7 +1649,7 @@ def payment_status_screen(
     fulfillment_action = str(fulfillment.get("action") or "").strip()
     fulfillment_kind = str(fulfillment.get("kind") or "").strip()
     if status == "success" and fulfillment_action:
-        action_label = {"paid_file": "📥 دریافت فایل", "cart": "📥 دریافت فایل‌های سبد"}.get(fulfillment_kind, "📥 دریافت جزوه هوش مصنوعی")
+        action_label = {"paid_file": "📥 دریافت فایل", "cart": "📥 دریافت فایل‌های سبد", "term_subscription": "📚 رفتن به جزوات"}.get(fulfillment_kind, "📥 دریافت جزوه هوش مصنوعی")
         rows.insert(0, [button(action_label, action=fulfillment_action, style="success")])
     elif status == "success" and fulfillment_url:
         rows.insert(0, [button("🎁 دریافت محصول", url=fulfillment_url, style="success")])
@@ -1656,9 +1657,9 @@ def payment_status_screen(
         f"<b>{title}</b>\n\n<b>{item_title}</b>\n{html.escape(description)}\n<blockquote>{amount}</blockquote>\n"
         + quantity_line
         + (f"زمان: {html.escape(paid_at)}\n" if paid_at else "")
-        + f"کد پیگیری: <code>{tracking}</code>\n"
+        + (f"کد پیگیری: <code>{tracking}</code>\n" if tracking != "—" or status == "success" else "")
         + (f"\n<b>🎁 تحویل</b>\n{fulfillment_text}\n" if status == "success" and fulfillment_text else "")
-        + completion_copy,
+        + (completion_copy if status == "pending" else ""),
         keyboard(*rows),
     )
 
@@ -1681,13 +1682,13 @@ def payment_success_push_screen(payload: dict, *, platform: str = "telegram") ->
     fulfillment_action = str(fulfillment.get("action") or "").strip()
     fulfillment_kind = str(fulfillment.get("kind") or "").strip()
     if fulfillment_action:
-        action_label = {"paid_file": "📥 دریافت فایل", "cart": "📥 دریافت فایل‌های سبد"}.get(fulfillment_kind, "📥 دریافت جزوه هوش مصنوعی")
+        action_label = {"paid_file": "📥 دریافت فایل", "cart": "📥 دریافت فایل‌های سبد", "term_subscription": "📚 رفتن به جزوات"}.get(fulfillment_kind, "📥 دریافت جزوه هوش مصنوعی")
         rows.append([button(action_label, action=fulfillment_action, style="success")])
     elif fulfillment_url:
         rows.append([button("🎁 دریافت محصول", url=fulfillment_url, style="success")])
     rows.extend((
         [button("🛍 محصولات", action="payments")],
-        [button("🏠 منوی اصلی", action="home")],
+        [button("🏠 خانه", action="home")],
     ))
     platform_label = "بله" if platform == "bale" else "تلگرام"
     verified = html.escape(format_jalali_datetime(payload.get("verifiedAt") or payload.get("paidAt")) or "—")
@@ -1734,7 +1735,7 @@ def payment_owner_success_push_screen(payload: dict) -> Screen:
     rows = []
     if offer_ref:
         rows.append([button("مشاهده محصول", action=f"payment-offer:{offer_ref}")])
-    rows.extend(([button("همه تراکنش‌ها", action="payment-transactions")], [button("مرکز پرداخت‌ها", action="admin-payments")]))
+    rows.extend(([button("همه تراکنش‌ها", action="payment-transactions")], [button("↩️ پرداخت‌ها", action="admin-payments")]))
     return Screen(
         f"<b>💰 پرداخت جدید</b>\n\nنام: <b>{payer}</b>\nشماره دانشجویی: <code>{student}</code>\n"
         f"محصول: <b>{title}</b>"
@@ -1782,7 +1783,7 @@ def payment_product_report_screen(item: dict, report: dict, *, period: str = "al
             [button("کل", action=f"payment-offer-stats:{offer_ref}:all", style="primary")],
             [button("✅ پرداخت‌کنندگان", action=f"payment-offer-payers:{offer_ref}"), button("❌ پرداخت‌نکرده‌ها", action=f"payment-offer-unpaid:{offer_ref}")],
             [button("📤 CSV", action=f"payment-export-file:{offer_ref}:csv"), button("📝 متن", action=f"payment-export-text:{offer_ref}")],
-            [button("بازگشت", action=f"payment-offer:{offer_ref}"), button("مرکز پرداخت‌ها", action="admin-payments")],
+            [button("↩️ بازگشت", action=f"payment-offer:{offer_ref}"), button("↩️ پرداخت‌ها", action="admin-payments")],
         ),
     )
 
@@ -1809,16 +1810,16 @@ def payment_transactions_screen(payload: dict, *, page: int = 0, filters: dict |
     rows = detail_rows
     navigation: list[dict] = []
     if page > 0:
-        navigation.append(button("قبلی", action=f"payment-transactions-page:{page - 1}"))
+        navigation.append(button("‹ قبلی", action=f"payment-transactions-page:{page - 1}"))
     if (page + 1) * 10 < total:
-        navigation.append(button("بعدی", action=f"payment-transactions-page:{page + 1}"))
+        navigation.append(button("بعدی ›", action=f"payment-transactions-page:{page + 1}"))
     if navigation:
         rows.append(navigation)
     rows.extend([
         [button("🔎 جستجو", action="payment-search"), button("🧰 فیلترها", action="payment-transaction-filters", style="primary")],
         [button("📤 CSV", action="payment-export-file:filtered:csv"), button("📝 خروجی متنی", action="payment-export-text:filtered")],
         *([[button("پاک‌کردن فیلترها", action="payment-tx-clear")]] if active_filters else []),
-        [button("مرکز پرداخت‌ها", action="admin-payments")],
+        [button("↩️ پرداخت‌ها", action="admin-payments")],
     ])
     return Screen("\n".join(lines), keyboard(*rows))
 
@@ -1848,7 +1849,7 @@ def payment_transaction_filters_screen(filters: dict, offers: list[dict]) -> Scr
     rows.extend((
         [button("نمایش نتایج", action="payment-transactions", style="success")],
         [button("پاک‌کردن همه", action="payment-tx-clear")],
-        [button("↩️ تراکنش‌ها", action="payment-transactions"), button("🏠 منوی اصلی", action="home")],
+        [button("↩️ تراکنش‌ها", action="payment-transactions"), button("🏠 خانه", action="home")],
     ))
     summary = " · ".join(labels) if labels else "بدون فیلتر"
     return Screen(f"<b>🧰 فیلتر تراکنش‌ها</b>\n\n<blockquote>{html.escape(summary)}</blockquote>\nهر انتخاب جایگزین فیلتر همان گروه می‌شود.", keyboard(*rows))
@@ -1881,7 +1882,7 @@ def payment_transaction_detail_screen(payload: dict) -> Screen:
             [button("ناموفق", action=f"payment-transaction-status:{order_id}:failed"), button("لغوشده", action=f"payment-transaction-status:{order_id}:canceled")],
             [button("منقضی", action=f"payment-transaction-status:{order_id}:expired", style="danger")],
         ))
-    rows.extend(([button("بازگشت به تراکنش‌ها", action="payment-transactions")], [button("مرکز پرداخت‌ها", action="admin-payments")]))
+    rows.extend(([button("↩️ تراکنش‌ها", action="payment-transactions")], [button("↩️ پرداخت‌ها", action="admin-payments")]))
     return Screen("\n".join(lines), keyboard(*rows))
 
 
@@ -1905,7 +1906,7 @@ def payment_people_screen(title: str, people: list[dict], *, offer_ref: str, kin
         rows.append(navigation)
     if kind == "unpaid" and people:
         rows.append([button("🔔 پیش‌نمایش یادآوری", action=f"payment-reminder-preview:{offer_ref}", style="primary")])
-    rows.extend(([button("بازگشت به آمار", action=f"payment-offer-stats:{offer_ref}")], [button("مرکز پرداخت‌ها", action="admin-payments")]))
+    rows.extend(([button("↩️ آمار", action=f"payment-offer-stats:{offer_ref}")], [button("↩️ پرداخت‌ها", action="admin-payments")]))
     return Screen("\n".join(lines), keyboard(*rows))
 
 
@@ -1946,7 +1947,7 @@ def student_assistant_screen(payload: dict, *, is_owner: bool = False) -> Screen
         rows.append([button(label, action=f"assistant-action:{ref}", style=style if style in {"primary", "success", "danger"} else "")])
     rows.extend((
         [button("↻ تازه‌سازی", action="student-assistant", style="primary")],
-        [button("🏠 منوی اصلی", action="home")],
+        [button("🏠 خانه", action="home")],
     ))
     return Screen("\n".join(lines), keyboard(*rows))
 
@@ -1956,12 +1957,12 @@ def integration_challenge_waiting_screen(payload: dict) -> Screen:
     labels = {"navid": "سامانهٔ پیشین", "food": "تغذیه", "saba": "سرویس"}
     label = labels.get(connector, "سامانه دانشگاه")
     return Screen(
-        f"<b>🔐 کپچای {html.escape(label)} ارسال شد</b>\n\n"
-        "تصویر در پیوی همین حساب فرستاده شد. کد را فقط با Reply به همان تصویر بفرست؛ "
+        f"<b>🔐 تصویر امنیتی {html.escape(label)} ارسال شد</b>\n\n"
+        "تصویر در پیوی همین حساب فرستاده شد. کد را در پاسخ (Reply) به همان تصویر بفرست؛ "
         "هر پاسخ فقط یک‌بار و برای همان عملیات پذیرفته می‌شود.",
         keyboard(
             [button("لغو یا مشاهده وضعیت", action="student-assistant")],
-            [button("🏠 منوی اصلی", action="home")],
+            [button("🏠 خانه", action="home")],
         ),
     )
 
@@ -1998,7 +1999,7 @@ def home(
 
 
 def section(name: str, site_url: str, *, is_owner: bool) -> Screen:
-    home_row = [button("🏠 منوی اصلی", action="home")]
+    home_row = [button("🏠 خانه", action="home")]
     if name == "exams":
         return Screen(
             frame("📝 آزمون‌ها", "ورود به آزمون‌ها و مرور نتایج ثبت‌شده.", "اطلاعات شخصی فقط پس از احراز حساب سایت نمایش داده می‌شود."),
@@ -2034,8 +2035,16 @@ def section(name: str, site_url: str, *, is_owner: bool) -> Screen:
         )
     if name == "help":
         return Screen(
-            frame("🛟 راهنما", "از دکمه‌های منوی اصلی استفاده کنید. برای اطلاعات شخصی ابتدا حساب سایت را متصل کنید.", "ربات رمز سایت را نمی‌گیرد؛ فقط در ثبت اولیه، کد کوتاه‌عمر تأیید موبایل را دریافت می‌کند."),
-            keyboard([button("باز کردن سایت", url=f"{site_url}/app/", style="primary")], home_row),
+            "<b>❓ راهنما</b>\n\n"
+            "📚 <b>جزوات:</b> ویس، جزوه، پاور و رفرنس هر جلسه\n"
+            "💳 <b>اشتراک جزوات:</b> خرید و وضعیت اشتراک ماهانه\n"
+            "🗂 <b>امور کلاس:</b> برنامه، تکلیف‌ها، امتحان‌ها و اطلاعیه‌ها\n"
+            "📊 <b>نمرات:</b> نمره‌های ثبت‌شدهٔ خودت\n"
+            "👤 <b>حساب من:</b> مشخصات، گروه‌ها و شماره موبایل\n"
+            "⚙️ <b>تنظیمات:</b> جای دکمه‌ها\n\n"
+            "اگر دکمه‌ای جواب نداد، /start را بفرست.\n"
+            "<blockquote>ربات هیچ‌وقت رمز سایت را نمی‌پرسد.</blockquote>",
+            keyboard([button("🌐 باز کردن سایت", url=f"{site_url}/app/")], home_row),
         )
     if name == "admin" and is_owner:
         return Screen(
@@ -2054,6 +2063,6 @@ def section(name: str, site_url: str, *, is_owner: bool) -> Screen:
     if name == "system-status" and is_owner:
         return Screen(
             frame("🖥 وضعیت سرویس‌ها", "Dent1402Bot و notifier مرکزی روی VPS فعال‌اند.", "اتصال Bale، API سایت و backup لپ‌تاپ هنوز تکمیل نشده‌اند."),
-            keyboard([button("تازه‌سازی", action="system-status", style="primary")], home_row),
+            keyboard([button("↻ تازه‌سازی", action="system-status", style="primary")], home_row),
         )
     return home(site_url, is_owner=is_owner)

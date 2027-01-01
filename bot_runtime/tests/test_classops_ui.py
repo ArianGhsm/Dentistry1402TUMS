@@ -40,7 +40,7 @@ class ClassOpsUxV3Tests(unittest.TestCase):
     def test_home_hierarchy_has_required_student_routes_without_management(self):
         screen = classops_home_screen([sample_item(type="exam"), sample_item(type="deadline")], {"eligible": False})
         labels = " | ".join(entry["text"] for row in screen.keyboard["inline_keyboard"] for entry in row)
-        for expected in ("📅 امروز", "🗓 هفته من", "📆 ماه پیش رو", "📝 امتحان‌ها", "👥 گروه‌بندی من", "🔔 اعلان‌های امور کلاس"):
+        for expected in ("📅 امروز", "🗓 هفته من", "📆 ماه پیش رو", "📝 امتحان‌ها", "👥 گروه‌بندی من", "🔔 اعلان‌های کلاس"):
             self.assertIn(expected, labels)
         self.assertNotIn("مدیریت امور کلاس", labels)
 
@@ -180,7 +180,7 @@ class ClassOpsUxV3Tests(unittest.TestCase):
         items = [sample_item(ref="cop_" + f"{i:024x}", id="cop_" + f"{i:024x}", title=f"مورد {i}") for i in range(12)]
         screen = weekly_screen([{"localDate": "2026-09-09", "items": items}], 0)
         self.assertIn("۹ مورد دیگر", str(screen.text))
-        self.assertIn("نمای روزانه", str(screen.text))
+        self.assertIn("دکمهٔ همان روز را بزن", str(screen.text))
         self.assertIn("c3:d:2026-09-09", str(screen.keyboard))
         self.assertLess(len(str(screen.text)), 3500)
 
@@ -349,7 +349,7 @@ class ClassOpsUxV3Tests(unittest.TestCase):
         self.assertTrue(handle_classops_ui_callback(app, callback, interaction_version=1))
         self.assertEqual(app.api.answers, ["cb-unknown-c3"])
         self.assertEqual(len(app.api.edits), 1)
-        self.assertIn("این نما فعلاً قابل دریافت نیست", app.api.edits[0][2])
+        self.assertIn("این دکمه قدیمی است", app.api.edits[0][2])
 
     def test_unhandled_owner_only_callback_has_zero_side_effects_before_base_fallback(self):
         from dent_bot.classops_ui import handle_classops_ui_callback

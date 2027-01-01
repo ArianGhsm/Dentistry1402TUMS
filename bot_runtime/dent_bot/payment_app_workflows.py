@@ -14,7 +14,9 @@ from .message_frames import frame_error
 from .navid import local_now
 from .payments import identity_from_account
 from .persian_datetime import to_persian_digits
+from .account_cache import site_is_unreachable
 from .site_api import SiteApiError
+from .subscriptions import billing_period_label
 from .ui import (
     Screen,
     bot_start_url,
@@ -28,6 +30,7 @@ from .ui import (
     owner_payment_offers_screen,
     payment_confirm_screen,
     payment_created_screen,
+    payment_status_screen,
     account_screen,
     payment_phone_required_screen,
 )
@@ -36,16 +39,39 @@ from .ui import (
 class PaymentAppWorkflows:
     """Payment/report workflows mixed into DentBotApp without owning app state."""
 
-    def _account_snapshot(self, user_id: int, *, refresh: bool = False) -> dict:
+    def _account_snapshot(self, user_id: int, *, refresh: bool = False, offline_ok: bool = False) -> dict:
         if self.site_api is None or not hasattr(self.site_api, "account"):
             raise SiteApiError("بررسی امن اتصال حساب در دسترس نیست.", code="SITE_UNAVAILABLE")
-        now = time.monotonic()
-        cached = self._account_cache.get(int(user_id))
-        if not refresh and cached is not None and now - cached[0] < 15:
-            return dict(cached[1])
-        account = self.site_api.account(user_id)
-        self._account_cache[int(user_id)] = (now, dict(account))
-        return dict(account)
+        return self._account_cache.get(
+            user_id, self.site_api.account, refresh=refresh, offline_ok=offline_ok,
+        )
+
+    def _site_is_down(self) -> bool:
+        check = getattr(self.site_api, "site_down", None)
+        return bool(check()) if callable(check) else False
+
+    @staticmethod
+    def _is_purchase_action(name: str) -> bool:
+        """Buttons that need the website and its gateway; the rest works without them."""
+        return name == "cart" or (name.startswith((
+            "cart-", "payment-create:", "payment-create-link:", "term-subscription-buy:",
+            "booklet-ai-buy:", "study-pack:", "ai-",
+        )) and not name.startswith("cart-deliver:"))
+
+    @staticmethod
+    def _purchase_unavailable_screen() -> Screen:
+        return Screen(
+            "<b>🛒 خرید موقتاً ممکن نیست</b>\n\n"
+            "ارتباط ربات با سایت و درگاه پرداخت قطع است و خودش دوباره وصل می‌شود.\n\n"
+            "<blockquote>جزوه‌ها، ویس‌ها و فایل‌هایی که قبلاً به آن‌ها دسترسی داشتی باز است.</blockquote>",
+            keyboard([button("📚 جزوات", action="notes", style="primary"), button("🏠 خانه", action="home")]),
+        )
+
+    def _account_changed(self, user_id: int) -> dict:
+        """Read the account again after this user linked, verified or edited it."""
+        self._account_cache.pop(user_id, None)
+        self._product_state_cache.pop(user_id, None)
+        return self._account_snapshot(user_id, refresh=True)
 
     def _eligible_products(self, user_id: int, *, via_link: bool = False) -> list[dict]:
         account = self._account_snapshot(user_id)
@@ -110,9 +136,16 @@ class PaymentAppWorkflows:
         if not offer_refs:
             return False
         try:
+            # SiteApiError is not a "no": callers tell the buyer to try again.
             fresh = self.site_api.payment_product_states(int(user_id), offer_refs)
             states = dict(fresh.get("states") or {}) if isinstance(fresh, dict) else {}
-        except (SiteApiError, AttributeError, TypeError, ValueError):
+            self._site_memory.save_product_states(user_id, states)
+        except SiteApiError as error:
+            # A purchase the website confirmed earlier stays valid without it.
+            states = self._site_memory.product_states(user_id) if site_is_unreachable(error) else {}
+            if not any(int(dict(states.get(ref) or {}).get("successCount") or 0) > 0 for ref in offer_refs):
+                raise
+        except (AttributeError, TypeError, ValueError):
             return False
         return any(
             int(dict(states.get(ref) or {}).get("successCount") or 0) > 0
@@ -120,9 +153,10 @@ class PaymentAppWorkflows:
         )
 
     def protected_media_access_allowed(self, user_id: int, source: dict) -> bool:
+        """Live permission check. Raises SiteApiError/BotApiError when it could not be made."""
         if str(source.get("contentKind") or "") == "paid_file":
             return self._paid_file_access_allowed(user_id, source)
-        return self.booklet_access_allowed(user_id, source)
+        return self._booklet_access_decision(user_id, source)
 
     def _paid_file_telegram_screen(self, offer: dict | None = None) -> Screen:
         share_url = ""
@@ -137,29 +171,29 @@ class PaymentAppWorkflows:
         rows = []
         if share_url:
             rows.append([button("باز کردن در تلگرام", url=share_url, style="success")])
-        rows.append([button("🏠 منوی اصلی", action="home")])
+        rows.append([button("🏠 خانه", action="home")])
         return Screen(
             "<b>📁 فروش فایل در تلگرام</b>\n\n"
-            "خرید و دریافت فایل‌های فروشی از مسیر محافظت‌شدهٔ تلگرام انجام می‌شود. "
-            "برای این محصول از ربات تلگرام استفاده کن.",
+            "این فایل فقط در ربات تلگرام خریده و ارسال می‌شود.",
             keyboard(*rows),
         )
 
     @staticmethod
     def _paid_file_enqueue_screen(status: str) -> Screen:
         messages = {
-            "queued": "✅ فایل در صف امن قرار گرفت و پس از بررسی دوبارهٔ مجوز خرید ارسال می‌شود.",
+            "queued": "✅ فایل در صف ارسال است و تا چند لحظهٔ دیگر می‌رسد.",
             "duplicate": "همین فایل هم‌اکنون در صف ارسال توست.",
             "full": "صف ارسال پر است؛ کمی بعد دوباره تلاش کن.",
             "rate-limited": "⏳ درخواست‌ها خیلی سریع تکرار شدند؛ کمی بعد دوباره امتحان کن.",
             "cooldown": "⏳ همین فایل چند لحظه پیش درخواست شده؛ کمی بعد دوباره امتحان کن.",
             "denied": "⚠️ پرداخت معتبر برای این فایل پیدا نشد.",
             "missing": "⚠️ فایل فروش پیدا نشد یا دیگر فعال نیست.",
+            "unavailable": "⚠️ ارتباط با سایت قطع است و خریدت بررسی نشد؛ چند دقیقه بعد دوباره بزن.",
         }
         text_value = messages.get(status, "⚠️ فایل قابل ارسال پیدا نشد.")
         return Screen(
             f"<b>📥 دریافت فایل</b>\n\n{text_value}",
-            keyboard([button("🛍 محصولات", action="payments"), button("🏠 منوی اصلی", action="home")]),
+            keyboard([button("🛍 محصولات", action="payments"), button("🏠 خانه", action="home")]),
         )
 
     def _start_paid_file_sale_screen(self, user_id: int) -> Screen:
@@ -184,11 +218,14 @@ class PaymentAppWorkflows:
                 if offer is not None:
                     break
             return self._paid_file_telegram_screen(offer)
-        if not self._paid_file_access_allowed(user_id, asset):
-            return self._paid_file_enqueue_screen("denied")
+        try:
+            if not self._paid_file_access_allowed(user_id, asset):
+                return self._paid_file_enqueue_screen("denied")
+        except SiteApiError:
+            return self._paid_file_enqueue_screen("unavailable")
         if self.media_dispatcher is None:
             return Screen(
-                frame_error("صف ارسال محافظت‌شده فعلاً در دسترس نیست."),
+                frame_error("ارسال فایل فعلاً ممکن نیست؛ چند دقیقه بعد دوباره امتحان کن."),
                 self._screen("home", user_id).keyboard,
             )
         status = self.media_dispatcher.enqueue_paid_file(user_id, int(asset["id"]))
@@ -208,20 +245,8 @@ class PaymentAppWorkflows:
             )
         if not self._paid_file_asset_is_pdf(asset):
             return None
-        if self.state.is_active_dentnote_asset(
-            asset, expected_source_chat_id=self.booklet_source_channel_id
-        ):
-            # DentNote buyers receive the original unwatermarked PDF.
-            return None
-        try:
-            self.site_api.booklet_watermark_identity(user_id)
-        except (SiteApiError, AttributeError):
-            return Screen(
-                frame_error(
-                    "برای خرید PDF شخصی، نام کامل، کد ملی و موبایل تأییدشده باید در حساب ثبت شده باشد."
-                ),
-                self._screen("account", user_id).keyboard,
-            )
+        # PDFs are delivered as the canonical Telegram file (no per-buyer
+        # personalization), so no extra identity prerequisite is needed.
         return None
 
     def _payment_offer_mode_wizard_screen(self, name: str, user_id: int) -> Screen:
@@ -295,7 +320,7 @@ class PaymentAppWorkflows:
         if len(parts) not in {2, 3} or (len(parts) == 3 and not parts[2].isdigit()):
             return Screen(frame_error("درخواست خرید معتبر نیست."), self._screen("payments", user_id).keyboard)
         quantity = int(parts[2]) if len(parts) == 3 else 1
-        account = self._account_snapshot(user_id)
+        account = self._account_snapshot(user_id, refresh=True)
         if via_link:
             raw_token = parts[1]
             candidate = self.state.payment_offer_by_share_token(raw_token)
@@ -311,7 +336,8 @@ class PaymentAppWorkflows:
             return blocked
         stable_request_id = hashlib.sha256(request_id.encode("utf-8")).hexdigest()
         try:
-            return payment_created_screen(
+            return self._payment_ready_screen(
+                user_id,
                 self.site_api.create_bot_payment(
                     user_id,
                     offer_ref=str(offer["ref"]),
@@ -328,8 +354,6 @@ class PaymentAppWorkflows:
                     allow_multiple=bool(offer.get("allowMultiple")),
                     fulfillment=dict(offer.get("fulfillment") or {}),
                 ),
-                platform=self.platform,
-                return_to_bot_enabled=self.payment_return_v1_enabled,
             )
         except SiteApiError as error:
             if error.code == "ACCOUNT_LINK_REQUIRED":
@@ -348,6 +372,28 @@ class PaymentAppWorkflows:
         item = self.state.payment_offer(offer_ref, require_active=False)
         return None if self._is_term_subscription_offer(item) else item
 
+    def _payment_ready_screen(self, user_id: int, result: dict) -> Screen:
+        """The gateway button, also kept for «بررسی وضعیت پرداخت» of the same order."""
+        order_token = str(result.get("orderToken") or "")
+        redirect_url = str(result.get("redirectUrl") or "")
+        if order_token and redirect_url.startswith("https://"):
+            self.state.remember_payment_link(order_token, user_id, redirect_url)
+        return payment_created_screen(
+            result,
+            platform=self.platform,
+            return_to_bot_enabled=self.payment_return_v1_enabled,
+        )
+
+    def _payment_status_view(self, user_id: int, order_token: str, payload: dict) -> Screen:
+        payload = self._activate_subscription_from_payment_status(user_id, order_token, dict(payload))
+        return payment_status_screen(
+            payload,
+            platform=self.platform,
+            order_token=order_token,
+            return_to_bot_enabled=self.payment_return_v1_enabled,
+            continue_url=self.state.payment_link(order_token, user_id),
+        )
+
     def _payment_product_states(self, user_id: int, offers: list[dict]) -> dict:
         refs = tuple(sorted(str(item.get("ref") or "") for item in offers if item.get("ref")))
         if not refs or self.site_api is None or not hasattr(self.site_api, "payment_product_states"):
@@ -356,8 +402,16 @@ class PaymentAppWorkflows:
         cached = self._product_state_cache.get(int(user_id))
         if cached is not None and now - cached[0] < 12 and cached[1] == refs:
             return dict(cached[2])
-        payload = self.site_api.payment_product_states(user_id, list(refs))
+        try:
+            payload = self.site_api.payment_product_states(user_id, list(refs))
+        except SiteApiError as error:
+            if not site_is_unreachable(error):
+                raise
+            # Only for showing; buying asks the website itself.
+            known = self._site_memory.product_states(user_id)
+            return {ref: known[ref] for ref in refs if ref in known}
         states = dict(payload.get("states") or {})
+        self._site_memory.save_product_states(user_id, states)
         self._product_state_cache[int(user_id)] = (now, refs, states)
         return states
 
@@ -465,10 +519,9 @@ class PaymentAppWorkflows:
             return payload
         result = dict(payload)
         result["fulfillment"] = {
-            "text": (
-                f"اشتراک {entitlement.get('billingPeriod') or ''} فعال شد؛ "
-                "اکنون از بخش جزوات ادامه بده."
-            )
+            "kind": "term_subscription",
+            "text": f"اشتراک {billing_period_label(entitlement.get('billingPeriod'))} فعال شد.",
+            "action": "notes",
         }
         return result
 
@@ -697,7 +750,7 @@ class PaymentAppWorkflows:
                     int(person["platformUserId"]),
                     f"<b>🔔 یادآوری پرداخت</b>\n\n<b>{html.escape(str(item.get('title') or 'محصول'))}</b>\n"
                     f"مبلغ: <code>{html.escape(format_rials(item.get('amountRials')))}</code>\n"
-                    "این پیام فقط برای مخاطبان همین محصول و با تأیید مالک ارسال شده است.",
+                    "اگر قبلاً پرداخت کرده‌ای، این پیام را نادیده بگیر.",
                     keyboard([button("مشاهده محصول", action=f"payment-confirm:{offer_ref}", style="success")]),
                 )
                 sent += 1
@@ -712,7 +765,7 @@ class PaymentAppWorkflows:
         self.api.send(
             chat_id,
             f"<b>🔔 یادآوری‌ها پردازش شد</b>\n\nارسال موفق: <b>{to_persian_digits(sent)}</b> از <b>{to_persian_digits(len(recipients))}</b>",
-            keyboard([button("بازگشت به آمار", action=f"payment-offer-stats:{offer_ref}")]),
+            keyboard([button("↩️ آمار", action=f"payment-offer-stats:{offer_ref}")]),
         )
 
     def _send_payment_product_batch(self, chat_id: int, user_id: int, offer_ref: str, batch_ref: str) -> None:
@@ -726,7 +779,7 @@ class PaymentAppWorkflows:
             self.api.send(
                 chat_id,
                 frame_error("ارسال لینک فروش فایل از بخش تلگرام انجام می‌شود."),
-                keyboard([button("بازگشت به محصول", action=f"payment-offer:{offer_ref}")]),
+                keyboard([button("↩️ محصول", action=f"payment-offer:{offer_ref}")]),
             )
             return
         report = self._payment_people_report(user_id, item)
@@ -748,7 +801,7 @@ class PaymentAppWorkflows:
                     int(person["platformUserId"]),
                     f"<b>🛍 محصول جدید</b>\n\n<b>{html.escape(str(item.get('title') or 'محصول'))}</b>\n"
                     f"مبلغ: <code>{html.escape(format_rials(item.get('amountRials')))}</code>\n"
-                    "این پیام فقط برای مخاطبان همین محصول و پس از تأیید مالک ارسال شده است.",
+                    "برای خرید، دکمهٔ زیر را بزن.",
                     keyboard([button("مشاهده محصول", url=share_url, style="success")]),
                 )
                 sent += 1
@@ -763,5 +816,5 @@ class PaymentAppWorkflows:
         self.api.send(
             chat_id,
             f"<b>📤 ارسال محصول پردازش شد</b>\n\nارسال موفق: <b>{to_persian_digits(sent)}</b> از <b>{to_persian_digits(len(recipients))}</b>",
-            keyboard([button("بازگشت به محصول", action=f"payment-offer:{offer_ref}")]),
+            keyboard([button("↩️ محصول", action=f"payment-offer:{offer_ref}")]),
         )

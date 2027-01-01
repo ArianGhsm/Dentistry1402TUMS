@@ -23,7 +23,7 @@ class BookletProfileUiTests(unittest.TestCase):
         self.assertIn("📝 جزوه‌نویسی", screen.text)
         self.assertIn("گروه ۲۴ · سرگروه", screen.text)
         self.assertIn("مسئول جزوه", screen.text)
-        self.assertIn("رایگان · فعال‌سازی خودکار ماهانه", screen.text)
+        self.assertIn("رایگان · هر ماه خودکار فعال می‌شود", screen.text)
 
     def test_account_profile_shows_infographic_role_without_group(self):
         screen = account_screen(
@@ -56,7 +56,7 @@ class BookletProfileUiTests(unittest.TestCase):
             },
         )
         self.assertIn("مسئول پادکست", screen.text)
-        self.assertIn("رایگان · فعال‌سازی خودکار ماهانه", screen.text)
+        self.assertIn("رایگان · هر ماه خودکار فعال می‌شود", screen.text)
 
     def test_account_profile_nonmember_is_explicitly_paid(self):
         screen = account_screen(
@@ -70,7 +70,7 @@ class BookletProfileUiTests(unittest.TestCase):
                 "freeSubscriptionEligible": False,
             },
         )
-        self.assertIn("۱۵۰٬۰۰۰ تومان در ماه", screen.text)
+        self.assertIn("با پرداخت ماهانه", screen.text)
 
     def test_student_grouping_uses_same_table_hierarchy_for_booklet_group(self):
         screen = grouping_screen(

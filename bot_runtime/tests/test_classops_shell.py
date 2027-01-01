@@ -23,17 +23,18 @@ class ClassOpsShellTests(unittest.TestCase):
 
     def test_home_preserves_existing_best_layout(self):
         screen = canonical_home_screen(is_owner=False)
+        # «همیاد» only ever opened the owner's own session, so students do not see it.
+        self.assertEqual(self._labels(canonical_home_screen(is_owner=True))[0], ["🧭 مرکز همیاد"])
         self.assertEqual(
             self._labels(screen),
             [
-                ["🧭 مرکز همیاد"],
                 ["📚 جزوات", "💳 اشتراک جزوات"],
                 ["📊 نمرات", "🗂 امور کلاس"],
                 ["👤 حساب من", "🔔 اعلان‌ها"],
                 ["⚙️ تنظیمات", "❓ راهنما"],
             ],
         )
-        self.assertEqual(self._actions(screen), [[action for _label, action in row] for row in CANONICAL_HOME_ROWS])
+        self.assertEqual(self._actions(screen), [[action for _label, action in row] for row in CANONICAL_HOME_ROWS[1:]])
 
     def test_owner_management_preserves_layout_and_uses_current_classops_route(self):
         screen = owner_management_screen()

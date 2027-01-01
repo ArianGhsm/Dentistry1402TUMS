@@ -23,9 +23,7 @@ from dent_bot.health import check
 from dent_bot.site_api import SiteApiClient, SiteApiError
 from dent_bot.site_health import check as check_site_health
 from dent_bot.config import (
-    bundled_booklet_watermark_font,
     load_optional_relay_secret,
-    resolve_booklet_watermark_font,
 )
 from dent_bot.runtime import (
     configure_profile_safely,
@@ -531,7 +529,7 @@ class DentBotTests(unittest.TestCase):
                 for callback in callbacks:
                     with self.subTest(callback=callback):
                         screen = app._dynamic_screen(callback, 10)
-                        self.assertIn("مرکز اعلان", screen.text)
+                        self.assertIn("🔔 اعلان‌ها", screen.text)
                         self.assertIn("اعلان تازه", str(screen.keyboard))
                         self.assertNotIn("اعلان پیدا نشد", screen.text)
                         self.assertNotIn("دیگر در دسترس نیست", screen.text)
@@ -955,16 +953,6 @@ class DentBotTests(unittest.TestCase):
         self.assertEqual(request.get_header("X-dent-signature"), expected)
         self.assertNotIn(relay_secret, request.data.decode("utf-8"))
 
-    def test_booklet_watermark_font_falls_back_to_bundled_asset(self) -> None:
-        bundled = bundled_booklet_watermark_font()
-        self.assertTrue(bundled.is_file())
-        with patch.dict(
-            os.environ,
-            {"DENT_BOT_BOOKLET_WATERMARK_FONT": "/definitely/missing/booklet-font.ttf"},
-            clear=False,
-        ):
-            self.assertEqual(resolve_booklet_watermark_font(), bundled)
-
     def test_relay_secret_requires_strong_explicit_encoding(self) -> None:
         for weak in ("changeme", "replace-me", "secret", "development", "test", "abc"):
             with self.subTest(weak=weak), patch.dict(os.environ, {"DENT_BOT_SITE_RELAY_SECRET": weak}):
@@ -1166,8 +1154,8 @@ class DentBotTests(unittest.TestCase):
             try:
                 app = DentBotApp(api, state, owner_id=10, site_url="https://example.test", site_api=site)
                 prompt = app._dynamic_screen("identity-claim", 20)
-                self.assertIn("تأیید دستی هویت بازنشسته", prompt.text)
-                self.assertIn("کد یک", str(prompt.keyboard))
+                self.assertIn("این دکمه قدیمی است", prompt.text)
+                self.assertIn("کد پیامکی", str(prompt.keyboard))
                 self.assertEqual(site.names, [])
                 self.assertIsNone(state.dialog(20))
             finally:
@@ -1188,7 +1176,7 @@ class DentBotTests(unittest.TestCase):
                 site = IdentityApi()
                 app = DentBotApp(FakeApi(), state, owner_id=10, site_url="https://example.test", site_api=site)
                 owner = app._dynamic_screen("identity-claims", 10)
-                self.assertIn("بازنشسته", owner.text)
+                self.assertIn("این دکمه قدیمی است", owner.text)
                 self.assertEqual(site.calls, 0)
             finally:
                 state.close()
@@ -1234,7 +1222,7 @@ class DentBotTests(unittest.TestCase):
             try:
                 app = DentBotApp(api, state, owner_id=10, site_url="https://example.test", site_api=site)
                 screen = app._dynamic_screen("identity-mapping-new", 10)
-                self.assertIn("اتصال و تأیید دستی هویت بازنشسته", screen.text)
+                self.assertIn("این دکمه قدیمی است", screen.text)
                 self.assertEqual(site.saved, [])
                 self.assertIsNone(state.dialog(10))
             finally:
@@ -1528,59 +1516,6 @@ class DentBotTests(unittest.TestCase):
         self.assertEqual(stale.requests, 1)
         self.assertEqual(fresh.requests, 1)
         self.assertIs(pool.connections.get_nowait(), fresh)
-
-    def test_https_pool_streams_download_and_hashes_without_second_disk_pass(self) -> None:
-        import hashlib
-        import queue
-        import tempfile
-
-        payload = b"streamed-pdf-fixture" * 20000
-
-        class Socket:
-            def settimeout(self, _timeout):
-                pass
-
-        class Response:
-            will_close = False
-            status = 200
-
-            def __init__(self):
-                self.offset = 0
-
-            def getheader(self, name):
-                return str(len(payload)) if name == "Content-Length" else None
-
-            def read(self, limit):
-                chunk = payload[self.offset:self.offset + limit]
-                self.offset += len(chunk)
-                return chunk
-
-        class Connection:
-            def __init__(self):
-                self.sock = Socket()
-                self.timeout = 0
-
-            def request(self, *_args, **_kwargs):
-                pass
-
-            def getresponse(self):
-                return Response()
-
-            def close(self):
-                pass
-
-        pool = object.__new__(_HttpsConnectionPool)
-        pool.prefix = ""
-        pool.connections = queue.LifoQueue(maxsize=1)
-        pool.connections.put(Connection())
-        with tempfile.TemporaryDirectory() as directory:
-            destination = Path(directory) / "source.pdf"
-            received, digest = pool.get_to_file(
-                "/file.pdf", destination, timeout=2, max_bytes=len(payload) + 1,
-            )
-            self.assertEqual(received, len(payload))
-            self.assertEqual(digest, hashlib.sha256(payload).hexdigest())
-            self.assertEqual(destination.read_bytes(), payload)
 
     def test_bale_adapter_uses_shared_update_contract(self) -> None:
         class CapturingBaleApi(BaleBotApi):

@@ -90,13 +90,16 @@ class UnrestrictedStudyPdfTests(unittest.TestCase):
             def is_active_dentnote_asset(self, asset, *, expected_source_chat_id):
                 events.append(('lookup', expected_source_chat_id))
                 return is_dentnote
-            def record_protected_media_delivery(self, _user, _id, status, *, message_id=0):
+            def record_protected_media_delivery(self, _user, _id, status, *, message_id=0, source_type='booklet'):
                 events.append(('delivery', status, message_id))
 
         class Api:
             def send_original_booklet_pdf(self, _user, _source, **kwargs):
                 events.append(('original', kwargs['allowed_content_kind']))
                 return {'message_id': 88}
+            def send_protected_media(self, _user, _source, **kwargs):
+                events.append(('protected',))
+                return {'message_id': 91}
             def send(self, _user, _text, _keyboard):
                 events.append(('notice',))
                 return {'message_id': 89}
@@ -107,8 +110,6 @@ class UnrestrictedStudyPdfTests(unittest.TestCase):
         dispatcher.original_booklet_delivery = ordinary_original
         dispatcher.original_booklet_source_chat_id = CHANNEL
         dispatcher.authorize = lambda _user, _source: authorized
-        dispatcher._send_pdf = lambda _job, _source: (
-            events.append(('watermarked',)) or {'message_id': 91})
         dispatcher._lock = threading.Lock()
         dispatcher._pending = set()
         dispatcher.queue = queue.Queue()
@@ -122,29 +123,29 @@ class UnrestrictedStudyPdfTests(unittest.TestCase):
     def test_ai_booklet_original_irrespective_of_ordinary_flag(self):
         events = self.dispatch('ai_booklet', ordinary_original=False)
         self.assertIn(('original', 'ai_booklet'), events)
-        self.assertNotIn(('watermarked',), events)
+        self.assertNotIn(('protected',), events)
         self.assertIn(('delivery', 'sent', 88), events)
 
     def test_only_linked_paid_dentnote_is_unlocked(self):
         events = self.dispatch('paid_file', is_dentnote=True)
         self.assertIn(('original', 'paid_file'), events)
-        self.assertNotIn(('watermarked',), events)
+        self.assertNotIn(('protected',), events)
         events = self.dispatch('paid_file', is_dentnote=False)
-        self.assertIn(('watermarked',), events)
+        self.assertIn(('protected',), events)
         self.assertNotIn(('original', 'paid_file'), events)
 
     def test_ordinary_and_denied_access_remain_protected(self):
-        self.assertIn(('watermarked',),
+        self.assertIn(('protected',),
                       self.dispatch('booklet', ordinary_original=False))
         self.assertIn(('original', 'booklet'),
                       self.dispatch('booklet', ordinary_original=True))
         events = self.dispatch('ai_booklet', authorized=False)
         self.assertNotIn(('original', 'ai_booklet'), events)
-        self.assertNotIn(('watermarked',), events)
+        self.assertNotIn(('protected',), events)
         self.assertIn(('delivery', 'denied', 0), events)
 
 
-    def test_paid_dentnote_checkout_does_not_require_watermark_identity(self):
+    def test_paid_pdf_checkout_never_requires_extra_identity(self):
         from dent_bot.payment_app_workflows import PaymentAppWorkflows
 
         class State:
@@ -166,14 +167,10 @@ class UnrestrictedStudyPdfTests(unittest.TestCase):
         app.booklet_source_channel_id = CHANNEL
         app.site_api = SiteApi()
         offer = {'fulfillment': {'kind': 'paid_file', 'assetRef': 'a'}}
-        app.state.is_dentnote = True
-        self.assertIsNone(app._paid_file_purchase_blocker(333, offer))
+        for is_dentnote in (True, False):
+            app.state.is_dentnote = is_dentnote
+            self.assertIsNone(app._paid_file_purchase_blocker(333, offer))
         self.assertEqual(app.site_api.called, 0)
-        self.assertEqual(app.state.checked_channel, CHANNEL)
-
-        app.state.is_dentnote = False
-        self.assertIsNone(app._paid_file_purchase_blocker(333, offer))
-        self.assertEqual(app.site_api.called, 1)
 
 
 if __name__ == '__main__':

@@ -13,6 +13,7 @@ from dent_bot.booklet_reconcile import (
     source_history_complete,
     source_media_field,
     source_requires_bot_api_hydration,
+    trim_reconciliation_state,
 )
 
 
@@ -61,12 +62,31 @@ class BookletReconcileTests(unittest.TestCase):
         self.assertEqual(album_caption_overrides(ambiguous), {})
 
 
-    def test_unrouted_private_source_retries_each_reconcile_minute(self) -> None:
-        self.assertEqual(RETRY_UNROUTED_SECONDS, 60)
+    def test_unrouted_private_source_is_not_retried_every_minute(self) -> None:
+        # Retrying unrouted posts every minute re-forwarded the same files to
+        # the owner forever. They now wait 15 minutes unless the post changes.
+        self.assertEqual(RETRY_UNROUTED_SECONDS, 15 * 60)
         record = reconciliation_record("fingerprint", status="unrouted", now=1000)
-        self.assertEqual(record["nextRetryAt"], 1060)
-        self.assertFalse(should_reconcile(record, "fingerprint", now=1059))
-        self.assertTrue(should_reconcile(record, "fingerprint", now=1060))
+        self.assertEqual(record["nextRetryAt"], 1000 + 15 * 60)
+        self.assertFalse(should_reconcile(record, "fingerprint", now=1060))
+        self.assertFalse(should_reconcile(record, "fingerprint", now=1000 + 15 * 60 - 1))
+        self.assertTrue(should_reconcile(record, "fingerprint", now=1000 + 15 * 60))
+        self.assertTrue(should_reconcile(record, "edited-fingerprint", now=1001))
+
+    def test_state_trim_keeps_every_message_still_in_the_channel(self) -> None:
+        messages = {
+            "c:1": {"status": "routed", "checkedAt": 10},
+            "c:2": {"status": "routed", "checkedAt": 20},
+            "c:3": {"status": "failed", "checkedAt": 900},
+            "c:4": {"status": "failed", "checkedAt": 800},
+            "c:5": {"status": "failed", "checkedAt": 700},
+        }
+        trimmed = trim_reconciliation_state(messages, live_keys={"c:1", "c:2"}, max_entries=3)
+        self.assertEqual(set(trimmed), {"c:1", "c:2", "c:3"})
+        everything_live = trim_reconciliation_state(
+            messages, live_keys=set(messages), max_entries=2
+        )
+        self.assertEqual(set(everything_live), set(messages))
 
     def test_missing_source_pruning_requires_complete_private_history(self) -> None:
         self.assertTrue(source_history_complete(76, 200))

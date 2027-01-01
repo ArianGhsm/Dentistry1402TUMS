@@ -104,9 +104,9 @@ class BookletCatalogContractTests(unittest.TestCase):
         self.assertFalse(any(
             "دنت‌نوت" in row[0]["text"] for row in courses.keyboard["inline_keyboard"]
         ))
-        self.assertEqual(
-            courses.keyboard["inline_keyboard"][0][0]["callback_data"],
-            "v1:study-packs",
+        self.assertNotIn("study-packs", str(courses.keyboard))
+        self.assertTrue(
+            courses.keyboard["inline_keyboard"][0][0]["callback_data"].startswith("v1:booklet-course:")
         )
         screen = app._booklet_sessions_screen(123, self.catalog, PATHOLOGY_COURSE_KEY)
         self.assertEqual(

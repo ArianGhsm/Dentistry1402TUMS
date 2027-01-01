@@ -51,7 +51,7 @@ def captcha_caption(expires_at: str) -> str:
     expiry = f"\n\nاعتبار: {rendered_expiry}" if rendered_expiry else ""
     return (
         "<b>🔐 بررسی روزانه نوید</b>\n\n"
-        "کد داخل تصویر را با Reply به همین پیام بفرست. پس از تأیید، تکلیف‌های جدید "
+        "کد داخل تصویر را در پاسخ (Reply) به همین پیام بفرست. پس از تأیید، تکلیف‌های جدید "
         "در اعلان‌های سایت ثبت و برای اعضای متصل به ربات‌ها ارسال می‌شوند."
         f"{expiry}\n\n"
         "<blockquote>اگر کپچا منقضی شد، دستور /navid را بفرست.</blockquote>"

@@ -265,7 +265,7 @@ def _class_home_screen(app: DentBotApp, *, role: str, items: list[dict[str, Any]
     ]
     if role == "owner":
         rows.append([button("⚙️ مدیریت امور کلاس", action="class-operations:owner")])
-    rows.append([button("🏠 منوی اصلی", action="home")])
+    rows.append([button("🏠 خانه", action="home")])
     return Screen(
         frame(
             "📅 امور کلاس",
@@ -872,6 +872,9 @@ def _handle_product(app: DentBotApp, update: dict[str, Any]) -> bool:
 
         if data.startswith("cxo_"):
             app.site_api.request("classopsResolveAction", user_id, token=data)
+            views = getattr(app, "_class_views", None)
+            if isinstance(views, dict):
+                views.clear()
             show(
                 Screen(
                     frame("✅ انجام شد", "وضعیت این مورد به‌روزرسانی شد.", "تغییر ثبت شد."),
@@ -1031,7 +1034,11 @@ def handle_class_operations_message(app: "DentBotApp", message: dict[str, Any]) 
     user_id = sender.get("id")
     if isinstance(user_id, int):
         dialog = app.state.dialog(user_id)
-        if dialog is not None and str(dialog.get("kind") or "") == _DIALOG_KIND:
+        if (
+            dialog is not None
+            and str(dialog.get("kind") or "") == _DIALOG_KIND
+            and not str(message.get("text") or "").startswith("/")
+        ):
             if _handle_dialog_message(app, message, dialog):
                 return True
     if _is_product_command(message.get("text")):

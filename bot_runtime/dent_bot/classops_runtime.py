@@ -111,8 +111,12 @@ def dispatch_classops_delivery_batch(*, settings, api, state, site_api) -> dict[
             # retry is acknowledged without duplicating the external message.
             state.mark_notification_delivery(receipt_id)
             counts["sent"] += 1
-            site_api.request("classopsDeliveryAck", owner_id, intentId=intent_id, delivered=True, reasonCode="")
-            counts["acknowledged"] += 1
+            try:
+                site_api.request("classopsDeliveryAck", owner_id, intentId=intent_id, delivered=True, reasonCode="")
+                counts["acknowledged"] += 1
+            except SiteApiError as error:
+                # Sent for real: never report it as failed. The lease retry acknowledges it.
+                logging.warning("ClassOps ACK deferred code=%s", error.code)
         except Exception as error:
             counts["failed"] += 1
             if error.__class__.__name__ not in {"BotApiError", "SiteApiError"}:
@@ -146,6 +150,8 @@ def run_classops_background_loop(*, settings, api, state, site_api, platform_nam
                     )
             except SiteApiError as error:
                 logging.warning("%s ClassOps direct delivery unavailable code=%s", platform_name, error.code)
+            except Exception:
+                logging.exception("%s ClassOps direct delivery failed", platform_name)
             next_delivery = time.monotonic() + poll_seconds
         now = time.monotonic()
         if now >= next_scheduler and owner_id != 0 and _platform_enabled(platform):
@@ -157,5 +163,7 @@ def run_classops_background_loop(*, settings, api, state, site_api, platform_nam
                     logging.info("%s ClassOps scheduler coordinator tick completed", platform_name)
             except SiteApiError as error:
                 logging.warning("%s ClassOps scheduler unavailable code=%s", platform_name, error.code)
+            except Exception:
+                logging.exception("%s ClassOps scheduler failed", platform_name)
             next_scheduler = time.monotonic() + scheduler_seconds
         stop_event.wait(1)

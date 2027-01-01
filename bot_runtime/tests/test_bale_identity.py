@@ -89,7 +89,7 @@ class BaleIdentityTests(unittest.TestCase):
             platform="bale",
         )
         rendered = screen.text + str(screen.keyboard)
-        self.assertIn("اتصال دستی غیرفعال", rendered)
+        self.assertIn("خود دانشجو با کد پیامکی", rendered)
         self.assertNotIn("identity-mapping-new", rendered)
         self.assertNotIn("identity-claims", rendered)
 

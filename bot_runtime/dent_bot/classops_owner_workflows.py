@@ -20,7 +20,7 @@ CREATE_TYPES = {
     "exam": ("📝", "امتحان"),
     "event": ("📌", "رویداد"),
     "task": ("✅", "کار"),
-    "deadline": ("⏳", "ددلاین"),
+    "deadline": ("⏳", "مهلت"),
     "requirement": ("📎", "الزام"),
 }
 _PERSIAN_TO_LATIN = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
@@ -80,7 +80,7 @@ def build_create_request(item_type: str, title: str, description: str, iso_value
 
 
 def composer_prompt(item_type: str, step: str, *, editing: bool = False) -> Screen:
-    icon, label = CREATE_TYPES.get(item_type, ("🗂", "آیتم"))
+    icon, label = CREATE_TYPES.get(item_type, ("🗂", "مورد"))
     prefix = "ویرایش" if editing else "افزودن"
     if step.endswith("title"):
         text = f"<b>{icon} {prefix} {label}</b>\n\nعنوان را بفرست." + ("\nبرای نگه‌داشتن عنوان فعلی «-» بفرست." if editing else "")
@@ -94,7 +94,7 @@ def composer_prompt(item_type: str, step: str, *, editing: bool = False) -> Scre
 def confirm_lifecycle_screen(token: str, verb: str) -> Screen:
     label = "لغو" if verb == "cancel" else "بایگانی"
     return Screen(
-        f"<b>⚠️ تأیید {label}</b>\n\nاین تغییر روی آیتم اصلی اعمال می‌شود. برای ادامه، تأیید نهایی را بزن.",
+        f"<b>⚠️ تأیید {label}</b>\n\nاین تغییر روی مورد اصلی اعمال می‌شود. برای ادامه، تأیید نهایی را بزن.",
         keyboard(
             [button(f"تأیید {label}", action=token, style="danger")],
             [button("↩️ انصراف", action="c3:owner")],
@@ -207,7 +207,7 @@ def handle_dialog_message(app: DentBotApp, message: dict[str, Any], dialog: dict
                 if iso_value:
                     patch["timing"] = _timing_for(item_type, iso_value)
                 if not patch:
-                    show(Screen("<b>✏️ ویرایش آیتم</b>\n\nهیچ تغییری وارد نشد.", keyboard([button("↩️ مدیریت امور کلاس", action="c3:owner")])))
+                    show(Screen("<b>✏️ ویرایش مورد</b>\n\nهیچ تغییری وارد نشد.", keyboard([button("↩️ مدیریت امور کلاس", action="c3:owner")])))
                     return True
                 response = app.site_api.request(
                     "classopsOwnerPreview", user_id, mode="update",
@@ -217,7 +217,7 @@ def handle_dialog_message(app: DentBotApp, message: dict[str, Any], dialog: dict
                 )
             else:
                 if not iso_value:
-                    show(Screen("<b>⚠️ زمان لازم است</b>\n\nبرای این نوع آیتم تاریخ و ساعت را وارد کن.", keyboard([button("↩️ مدیریت امور کلاس", action="c3:owner")])))
+                    show(Screen("<b>⚠️ زمان لازم است</b>\n\nبرای این نوع مورد تاریخ و ساعت را وارد کن.", keyboard([button("↩️ مدیریت امور کلاس", action="c3:owner")])))
                     return True
                 response = app.site_api.request(
                     "classopsOwnerPreview", user_id,
@@ -262,7 +262,7 @@ def owner_action_screen(app: DentBotApp, callback: dict[str, Any], data: str, ow
         item_type = str(item.get("type") or "")
         if item_type not in CREATE_TYPES:
             return True, Screen(
-                "<b>✏️ ویرایش</b>\n\nویرایش این نوع آیتم در رابط فعلی پشتیبانی نمی‌شود.",
+                "<b>✏️ ویرایش</b>\n\nویرایش این نوع مورد در رابط فعلی پشتیبانی نمی‌شود.",
                 keyboard([button("↩️ مدیریت امور کلاس", action="c3:owner")]),
             )
         origin = int(dict(callback.get("message") or {}).get("message_id") or 0)

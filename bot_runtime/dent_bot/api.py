@@ -2,15 +2,18 @@ from __future__ import annotations
 
 import json
 import html
-import hashlib
 import http.client
 import copy
 import queue
 import re
 import secrets
+import select
 import ssl
-import subprocess
+import os
 import time
+import threading
+import logging
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from html.parser import HTMLParser
 from urllib.parse import quote, urlsplit
@@ -169,8 +172,69 @@ def _persianize_reply_markup(reply_markup: dict) -> dict:
     return dict(converted) if isinstance(converted, dict) else {}
 
 
+class _USRelayHTTPSConnection(http.client.HTTPSConnection):
+    """Use a private SSH-forwarded US Bot API worker; retain the old TLS proxy as backup."""
+
+    def connect(self) -> None:
+        probe = http.client.HTTPConnection("127.0.0.1", 11210, timeout=1.5)
+        try:
+            # This request contains no bot token and verifies the actual worker.
+            probe.request("GET", "/health")
+            response = probe.getresponse()
+            response.read()
+            if response.status == 200 and probe.sock is not None:
+                self.sock = probe.sock
+                probe.sock = None
+                self.sock.settimeout(self.timeout)
+                self._us_relay = True
+                return
+        except (OSError, TimeoutError, http.client.HTTPException):
+            pass
+        finally:
+            probe.close()
+        self._us_relay = False
+        # The existing proxy has independently configured VPN failover.
+        super().connect()
+
+    def putrequest(self, *args, **kwargs):
+        now = time.monotonic()
+        if self.sock is not None and now - getattr(self, "_last_used", now) > 90:
+            self.close()
+        self._last_used = now
+        return super().putrequest(*args, **kwargs)
+
+
+def connection_is_stale(connection, *, max_idle_seconds: float) -> bool:
+    """True when a pooled connection was closed or left idle by the other side.
+
+    An idle HTTP connection must have nothing to read. Readable means that the
+    server closed it, and a request sent on it would be lost without an answer:
+    that used to make the first message after a quiet period fail.
+    """
+    sock = getattr(connection, "sock", None)
+    if sock is None:
+        return False
+    idle_since = getattr(connection, "_idle_since", None)
+    if idle_since is not None and time.monotonic() - idle_since > max_idle_seconds:
+        return True
+    fileno = getattr(sock, "fileno", None)
+    if not callable(fileno):
+        return False
+    try:
+        readable, _, _ = select.select([sock], [], [], 0)
+    except (OSError, TypeError, ValueError):
+        return True
+    return bool(readable)
+
+
 class _HttpsConnectionPool:
-    def __init__(self, origin: str, *, size: int = 12, proxy_url: str = "") -> None:
+    # Long polling and user traffic reuse sockets within this window. Older
+    # ones may have been dropped silently by a gateway on the way.
+    MAX_IDLE_SECONDS = 50.0
+    max_idle_seconds = MAX_IDLE_SECONDS
+
+    def __init__(self, origin: str, *, size: int = 12, proxy_url: str = "", max_idle_seconds: float = MAX_IDLE_SECONDS) -> None:
+        self.max_idle_seconds = float(max_idle_seconds)
         parsed = urlsplit(origin)
         if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
             raise ValueError("Bot API root must be a public HTTPS origin")
@@ -178,6 +242,7 @@ class _HttpsConnectionPool:
         self.port = parsed.port or 443
         self.prefix = parsed.path.rstrip("/")
         self.context = ssl.create_default_context()
+        self.us_relay = parsed.hostname == "api.telegram.org" and os.getenv("TELEGRAM_US_RELAY") == "1"
         self.proxy_host = ""
         self.proxy_port = 0
         if proxy_url:
@@ -198,9 +263,10 @@ class _HttpsConnectionPool:
         for _ in range(size):
             self.connections.put(self._new(8))
 
-    def _new(self, timeout: float) -> http.client.HTTPSConnection:
+    def _new(self, timeout: float, *, prefer_us: bool = True) -> http.client.HTTPSConnection:
+        connection_class = _USRelayHTTPSConnection if prefer_us and self.us_relay and self.proxy_host else http.client.HTTPSConnection
         if self.proxy_host:
-            connection = http.client.HTTPSConnection(
+            connection = connection_class(
                 self.proxy_host,
                 self.proxy_port,
                 timeout=timeout,
@@ -210,11 +276,21 @@ class _HttpsConnectionPool:
             return connection
         return http.client.HTTPSConnection(self.host, self.port, timeout=timeout, context=self.context)
 
-    def post(self, path: str, body: bytes, headers: dict[str, str], *, timeout: float) -> tuple[int, bytes]:
+    def _acquire(self, timeout: float) -> http.client.HTTPSConnection:
         try:
             connection = self.connections.get(timeout=max(1.0, timeout))
         except queue.Empty as error:
             raise BotApiError("Telegram connection pool is busy", transient=True) from error
+        if connection_is_stale(connection, max_idle_seconds=self.max_idle_seconds):
+            try:
+                connection.close()
+            except OSError:
+                pass
+            connection = self._new(timeout)
+        return connection
+
+    def post(self, path: str, body: bytes, headers: dict[str, str], *, timeout: float) -> tuple[int, bytes]:
+        connection = self._acquire(timeout)
         healthy = False
         try:
             connection.timeout = timeout
@@ -223,6 +299,8 @@ class _HttpsConnectionPool:
             try:
                 connection.request("POST", f"{self.prefix}{path}", body=body, headers=headers)
             except (OSError, TimeoutError, http.client.HTTPException):
+                if self.us_relay and not path.rsplit("/", 1)[-1].startswith("get"):
+                    raise
                 # A pooled TLS socket may have been closed while idle. If the
                 # failure happens inside request()/sendall(), the HTTP request
                 # was incomplete and cannot be processed by the Bot API, so one
@@ -237,6 +315,13 @@ class _HttpsConnectionPool:
                 connection = self._new(timeout)
                 connection.request("POST", f"{self.prefix}{path}", body=body, headers=headers)
             response = connection.getresponse()
+            if response.status == 503 and response.getheader("X-US-Relay-Dispatch") == "not-sent" and getattr(connection, "_us_relay", False):
+                # The US worker explicitly confirms it never submitted this request.
+                response.read(65536)
+                connection.close()
+                connection = self._new(timeout, prefer_us=False)
+                connection.request("POST", f"{self.prefix}{path}", body=body, headers=headers)
+                response = connection.getresponse()
             raw = response.read(2 * 1024 * 1024 + 1)
             if len(raw) > 2 * 1024 * 1024:
                 raise BotApiError("Telegram response exceeded the configured bound", transient=True)
@@ -251,48 +336,8 @@ class _HttpsConnectionPool:
                 except OSError:
                     pass
                 connection = self._new(timeout)
-            self.connections.put(connection)
-
-    def get_to_file(self, path: str, destination: Path, *, timeout: float, max_bytes: int) -> tuple[int, str]:
-        try:
-            connection = self.connections.get(timeout=max(1.0, timeout))
-        except queue.Empty as error:
-            raise BotApiError("Telegram connection pool is busy", transient=True) from error
-        healthy = False
-        received = 0
-        digest = hashlib.sha256()
-        try:
-            connection.timeout = timeout
-            if connection.sock is not None:
-                connection.sock.settimeout(timeout)
-            connection.request("GET", f"{self.prefix}{path}", headers={"Accept": "application/octet-stream"})
-            response = connection.getresponse()
-            if int(response.status) != 200:
-                response.read(64 * 1024)
-                raise BotApiError("Telegram file download was rejected")
-            declared = int(response.getheader("Content-Length") or 0)
-            if declared > max_bytes:
-                raise BotApiError("Telegram file exceeds the configured download limit")
-            with destination.open("wb") as stream:
-                while chunk := response.read(128 * 1024):
-                    received += len(chunk)
-                    if received > max_bytes:
-                        raise BotApiError("Telegram file exceeds the configured download limit")
-                    stream.write(chunk)
-                    digest.update(chunk)
-            if received <= 0:
-                raise BotApiError("Telegram returned an empty file")
-            healthy = not response.will_close
-            return received, digest.hexdigest()
-        except (OSError, TimeoutError, http.client.HTTPException) as error:
-            raise BotApiError("Telegram file download failed", transient=True) from error
-        finally:
-            if not healthy:
-                try:
-                    connection.close()
-                except OSError:
-                    pass
-                connection = self._new(timeout)
+            else:
+                connection._idle_since = time.monotonic()
             self.connections.put(connection)
 
     def post_multipart_file(
@@ -323,27 +368,31 @@ class _HttpsConnectionPool:
         prefix = b"".join(prefix_parts)
         suffix = f"\r\n--{boundary}--\r\n".encode("ascii")
         content_length = len(prefix) + int(file_path.stat().st_size) + len(suffix)
-        try:
-            connection = self.connections.get(timeout=max(1.0, timeout))
-        except queue.Empty as error:
-            raise BotApiError("Telegram connection pool is busy", transient=True) from error
+        connection = self._acquire(timeout)
         healthy = False
         try:
             connection.timeout = timeout
             if connection.sock is not None:
                 connection.sock.settimeout(timeout)
-            connection.putrequest("POST", f"{self.prefix}{path}")
-            connection.putheader("Content-Type", f"multipart/form-data; boundary={boundary}")
-            connection.putheader("Content-Length", str(content_length))
-            connection.putheader("Accept", "application/json")
-            connection.putheader("Connection", "keep-alive")
-            connection.endheaders()
-            connection.send(prefix)
-            with file_path.open("rb") as stream:
-                while chunk := stream.read(128 * 1024):
-                    connection.send(chunk)
-            connection.send(suffix)
-            response = connection.getresponse()
+            def submit(connection):
+                connection.putrequest("POST", f"{self.prefix}{path}")
+                connection.putheader("Content-Type", f"multipart/form-data; boundary={boundary}")
+                connection.putheader("Content-Length", str(content_length))
+                connection.putheader("Accept", "application/json")
+                connection.putheader("Connection", "keep-alive")
+                connection.endheaders()
+                connection.send(prefix)
+                with file_path.open("rb") as stream:
+                    while chunk := stream.read(128 * 1024):
+                        connection.send(chunk)
+                connection.send(suffix)
+                return connection.getresponse()
+            response = submit(connection)
+            if response.status == 503 and response.getheader("X-US-Relay-Dispatch") == "not-sent" and getattr(connection, "_us_relay", False):
+                response.read(65536)
+                connection.close()
+                connection = self._new(timeout, prefer_us=False)
+                response = submit(connection)
             raw = response.read(2 * 1024 * 1024 + 1)
             if len(raw) > 2 * 1024 * 1024:
                 raise BotApiError("Telegram response exceeded the configured bound", transient=True)
@@ -358,6 +407,8 @@ class _HttpsConnectionPool:
                 except OSError:
                     pass
                 connection = self._new(timeout)
+            else:
+                connection._idle_since = time.monotonic()
             self.connections.put(connection)
 
     def close(self) -> None:
@@ -373,9 +424,37 @@ class _HttpsConnectionPool:
 
 
 class TelegramBotApi:
-    def __init__(self, token: str, *, api_root: str = "https://api.telegram.org", proxy_url: str = "") -> None:
+    MAX_IDLE_SECONDS = _HttpsConnectionPool.MAX_IDLE_SECONDS
+
+    def __init__(self, token: str, *, api_root: str = "https://api.telegram.org", proxy_url: str = "", defer_empty_ack: bool = False) -> None:
         self._path = f"/bot{token}"
-        self._transport = _HttpsConnectionPool(api_root, proxy_url=proxy_url)
+        self._transport = _HttpsConnectionPool(api_root, proxy_url=proxy_url, max_idle_seconds=self.MAX_IDLE_SECONDS)
+        # Keep best-effort empty callback ACKs off the render path. A separate
+        # transport prevents an ACK from taking the warm render connection.
+        self._ack_api = self._new_ack_api(token, api_root=api_root, proxy_url=proxy_url) if defer_empty_ack else None
+        self._ack_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="dent-ack") if defer_empty_ack else None
+        self._ack_slots = threading.BoundedSemaphore(4)
+
+    @staticmethod
+    def _new_ack_api(token: str, *, api_root: str, proxy_url: str) -> "TelegramBotApi":
+        return TelegramBotApi(token, api_root=api_root, proxy_url=proxy_url)
+
+    def try_defer_callback_ack(self, callback_id: str) -> bool:
+        if self._ack_executor is None or self._ack_api is None or not self._ack_slots.acquire(blocking=False):
+            return False
+        def acknowledge() -> None:
+            try:
+                self._ack_api.answer_callback(callback_id)
+            except Exception:
+                logging.warning("Deferred empty callback acknowledgement failed")
+            finally:
+                self._ack_slots.release()
+        try:
+            self._ack_executor.submit(acknowledge)
+        except RuntimeError:
+            self._ack_slots.release()
+            return False
+        return True
 
     def call(self, method: str, payload: dict | None = None, *, timeout: int = 8):
         body = json.dumps(payload or {}, ensure_ascii=False).encode("utf-8")
@@ -405,7 +484,7 @@ class TelegramBotApi:
             {
                 "offset": offset,
                 "timeout": poll_timeout,
-                "allowed_updates": ["message", "callback_query", "inline_query", "channel_post", "edited_channel_post"],
+                "allowed_updates": ["message", "callback_query", "inline_query", "channel_post", "edited_channel_post", "chat_member", "my_chat_member"],
             },
             timeout=poll_timeout + 10,
         )
@@ -469,7 +548,9 @@ class TelegramBotApi:
             "rich messages are not supported",
         ))
 
-    def _send_native_rich(self, chat_id: int, rich_html: str, fallback_text: str, reply_markup: dict) -> dict:
+    def _send_native_rich(
+        self, chat_id: int, rich_html: str, fallback_text: str, reply_markup: dict, *, silent: bool = False
+    ) -> dict:
         payload = {
             "chat_id": chat_id,
             "rich_message": {
@@ -478,17 +559,19 @@ class TelegramBotApi:
             },
             "reply_markup": self._prepare_reply_markup(reply_markup),
         }
+        if silent:
+            payload["disable_notification"] = True
         try:
             return dict(self._call_with_style_fallback("sendRichMessage", payload) or {})
         except BotApiError as error:
             if not self._rich_fallback_allowed(error):
                 raise
-            return self.send(chat_id, str(fallback_text), reply_markup)
+            return self.send(chat_id, str(fallback_text), reply_markup, silent=silent)
 
-    def send(self, chat_id: int, text: str, reply_markup: dict) -> dict:
+    def send(self, chat_id: int, text: str, reply_markup: dict, *, silent: bool = False) -> dict:
         rich_html = self._rich_html(text)
         if rich_html and self._supports_native_rich_messages():
-            return self._send_native_rich(chat_id, rich_html, str(text), reply_markup)
+            return self._send_native_rich(chat_id, rich_html, str(text), reply_markup, silent=silent)
         payload = {
             "chat_id": chat_id,
             "text": self._prepare_rich_text(text),
@@ -497,6 +580,8 @@ class TelegramBotApi:
         }
         if self._parse_mode() is not None:
             payload["parse_mode"] = self._parse_mode()
+        if silent:
+            payload["disable_notification"] = True
         return dict(self._call_with_style_fallback("sendMessage", payload) or {})
 
     def remove_reply_keyboard(
@@ -604,105 +689,6 @@ class TelegramBotApi:
         if caption:
             payload["caption"] = caption[:1024]
         return dict(self.call("sendDocument", payload, timeout=45) or {})
-
-    def download_file(self, file_id: str, destination: Path, *, max_bytes: int = 20 * 1024 * 1024) -> dict:
-        info = dict(self.call("getFile", {"file_id": str(file_id)}, timeout=15) or {})
-        file_path = str(info.get("file_path") or "").lstrip("/")
-        declared = int(info.get("file_size") or 0)
-        if not file_path or ".." in file_path.split("/"):
-            raise BotApiError("Telegram returned an invalid file path")
-        if declared > max_bytes:
-            raise BotApiError("Telegram file exceeds the configured download limit")
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        received, source_hash = self._transport.get_to_file(
-            f"/file{self._path}/{quote(file_path, safe='/._-')}",
-            destination,
-            timeout=45,
-            max_bytes=max_bytes,
-        )
-        return {
-            "bytes": received,
-            "sha256": source_hash,
-            "filePath": file_path,
-            "fileUniqueId": str(info.get("file_unique_id") or ""),
-        }
-
-    def send_protected_document_curl(
-        self, chat_id: int, document_path: Path, *, caption: str = "", protect_content: bool = True
-    ) -> dict:
-        """Stream a personalized PDF over HTTP/1.1 to avoid proxy HTTP/2 stream resets.
-
-        Keep the bot token in stdin-based curl config, never process args.
-        The existing bounded delivery-recovery worker handles transient failures.
-        """
-        if not document_path.is_file() or document_path.stat().st_size <= 0:
-            raise BotApiError("Personalized PDF is unavailable")
-        url = f"https://{self._transport.host}{self._transport.prefix}{self._path}/sendDocument"
-        config = f'url = "{url}"\n'
-        if self._transport.proxy_host:
-            config += f'proxy = "http://{self._transport.proxy_host}:{self._transport.proxy_port}"\n'
-        command = [
-            "curl", "--config", "-", "--http1.1", "--silent", "--show-error",
-            "--header", "Expect:", "--max-time", "240", "--connect-timeout", "12",
-            "--request", "POST", "--form-string", f"chat_id={int(chat_id)}",
-            "--form-string", f"protect_content={str(bool(protect_content)).lower()}",
-            "--form", f"document=@{document_path};filename=dent1402-personalized.pdf;type=application/pdf",
-        ]
-        if caption:
-            command.extend(["--form-string", f"caption={self._prepare_rich_text(caption)}"])
-            if self._parse_mode() is not None:
-                command.extend(["--form-string", f"parse_mode={self._parse_mode()}"])
-        try:
-            process = subprocess.run(command, input=config.encode(), capture_output=True, timeout=255)
-        except (OSError, subprocess.TimeoutExpired) as error:
-            raise BotApiError(f"Telegram HTTP/1.1 upload failed: {type(error).__name__}", transient=True) from error
-        if process.returncode != 0:
-            raise BotApiError(f"Telegram HTTP/1.1 upload failed: curl exit {process.returncode}", transient=True)
-        try:
-            value = json.loads(process.stdout.decode("utf-8"))
-        except (UnicodeError, json.JSONDecodeError) as error:
-            raise BotApiError("Telegram HTTP/1.1 upload returned invalid JSON", transient=True) from error
-        if not isinstance(value, dict) or value.get("ok") is not True:
-            description = str(value.get("description", "request rejected")) if isinstance(value, dict) else "request rejected"
-            raise BotApiError(description[:240])
-        return dict(value.get("result") or {})
-
-    def send_protected_document_path(
-        self,
-        chat_id: int,
-        document_path: Path,
-        *,
-        caption: str = "",
-        filename: str = "personalized.pdf",
-        protect_content: bool = True,
-    ) -> dict:
-        if not document_path.is_file() or document_path.stat().st_size <= 0:
-            raise BotApiError("Personalized PDF is unavailable")
-        fields = {
-            "chat_id": str(int(chat_id)),
-            "protect_content": str(bool(protect_content)).lower(),
-        }
-        if caption:
-            fields["caption"] = self._prepare_rich_text(caption)
-            if self._parse_mode() is not None:
-                fields["parse_mode"] = str(self._parse_mode())
-        _status, raw = self._transport.post_multipart_file(
-            f"{self._path}/sendDocument",
-            fields=fields,
-            file_field="document",
-            filename=re.sub(r"[^A-Za-z0-9._-]", "-", filename)[:100] or "personalized.pdf",
-            content_type="application/pdf",
-            file_path=document_path,
-            timeout=300,
-        )
-        try:
-            value = json.loads(raw.decode("utf-8"))
-        except (UnicodeError, json.JSONDecodeError) as error:
-            raise BotApiError("Telegram returned an invalid response") from error
-        if not isinstance(value, dict) or value.get("ok") is not True:
-            description = str(value.get("description", "request rejected")) if isinstance(value, dict) else "request rejected"
-            raise BotApiError(description[:240])
-        return dict(value.get("result") or {})
 
     def send_document_path(
         self,
@@ -902,12 +888,24 @@ class TelegramBotApi:
         )
 
     def close(self) -> None:
+        if self._ack_executor is not None:
+            self._ack_executor.shutdown(wait=True)
+        if self._ack_api is not None:
+            self._ack_api.close()
         self._transport.close()
 
 
 class BaleBotApi(TelegramBotApi):
-    def __init__(self, token: str) -> None:
-        super().__init__(token, api_root="https://tapi.bale.ai")
+    # Bale (and the path to it from abroad) drops idle sockets quickly.
+    MAX_IDLE_SECONDS = 15.0
+
+    def __init__(self, token: str, *, defer_empty_ack: bool = False) -> None:
+        super().__init__(token, api_root="https://tapi.bale.ai", defer_empty_ack=defer_empty_ack)
+
+    @staticmethod
+    def _new_ack_api(token: str, *, api_root: str, proxy_url: str) -> "BaleBotApi":
+        del api_root, proxy_url
+        return BaleBotApi(token)
 
     def get_updates(self, offset: int, poll_timeout: int) -> list[dict]:
         result = self.call(

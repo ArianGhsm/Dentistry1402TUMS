@@ -145,7 +145,7 @@ class DailyContentDigestTests(unittest.TestCase):
                     now=now,
                 )
                 self.assertEqual(second["sent"], 0)
-                self.assertEqual(second["skipped"], 1)
+                self.assertEqual(second["status"], "already-done")
                 self.assertEqual(len(telegram_api.sent), 1)
 
                 bale_api = FakeApi()

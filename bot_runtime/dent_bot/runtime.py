@@ -8,6 +8,7 @@ import time
 from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from datetime import datetime, timezone
+from typing import Callable
 from zoneinfo import ZoneInfo
 
 from .api import BotApiError
@@ -20,12 +21,17 @@ from .daily_content_digest import (
     DIGEST_TIMEZONE,
     build_digest_payload,
     digest_window,
+    split_long_message,
     eligible_digest_recipients,
     render_daily_content_digest,
 )
 from .app import DentBotApp
 from .state import BotState
-from .site_api import SiteApiClient, SiteApiError
+from .site_exam_purchases import dispatch_site_exam_purchases
+from .hamiad_center import hamiad_center
+from .account_cache import account_is_linked
+from .site_api import SiteApiClient, SiteApiError, test_mode_enabled
+from .subscriptions import billing_period_label
 from .ui import (
     account_disconnect_notice_screen,
     navid_assignment_photo_caption,
@@ -101,17 +107,25 @@ def dispatch_notification_batch(*, settings, api, state: BotState, site_api: Sit
             counts["failed"] += 1
             ack(delivery_id, False, "INVALID_DELIVERY")
             continue
-        ref = state.remember_notification(str(notification["id"]))
-        screen = notification_push_screen(notification, ref, platform=settings.platform)
-        screen = decorate_academic_notification_screen(screen, notification)
+        try:
+            ref = state.remember_notification(str(notification["id"]))
+            screen = notification_push_screen(notification, ref, platform=settings.platform)
+            screen = decorate_academic_notification_screen(screen, notification)
+        except Exception:
+            # One malformed notification must not hold back everyone else's.
+            logging.exception("notification could not be drawn")
+            counts["failed"] += 1
+            ack(delivery_id, False, "INVALID_DELIVERY")
+            continue
         try:
             api.send(chat_id, screen.text, screen.keyboard)
-            state.mark_notification_delivery(delivery_id)
-            counts["sent"] += 1
-            ack(delivery_id, True)
         except BotApiError:
             counts["failed"] += 1
             ack(delivery_id, False, "BOT_SEND_FAILED")
+            continue
+        state.mark_notification_delivery(delivery_id)
+        counts["sent"] += 1
+        ack(delivery_id, True)
 
     # Send all already-leased messages before touching the large shared ACK store.
     # Durable local receipts make retry after a failed website ACK idempotent.
@@ -186,8 +200,11 @@ def dispatch_account_disconnect_batch(*, settings, api, state: BotState, site_ap
             # Persist before ACK so a website timeout cannot duplicate the notice.
             state.mark_notification_delivery(receipt_id)
             counts["sent"] += 1
-            site_api.ack_account_disconnect_delivery(settings.owner_id, delivery_id, delivered=True)
-            counts["acknowledged"] += 1
+            try:
+                site_api.ack_account_disconnect_delivery(settings.owner_id, delivery_id, delivered=True)
+                counts["acknowledged"] += 1
+            except SiteApiError as error:
+                logging.warning("account disconnect ACK deferred code=%s", error.code)
         except BotApiError:
             counts["failed"] += 1
             try:
@@ -279,6 +296,16 @@ def dispatch_payment_result_batch(*, settings, api, state: BotState, site_api: S
                 ]
                 jobs = cart_media_requests(state, cart_items)
                 statuses: list[str] = []
+                # The website offers the same result again until it is acknowledged:
+                # files that were already queued for this order are not sent twice.
+                handled = {
+                    item_key
+                    for item_key, entry in state.commerce_cart_fulfillments(order_token).items()
+                    if entry.get("status") in {"queued", "complete"} and entry.get("kind") == "media"
+                }
+                already_queued = [job for job in jobs if job[0] in handled]
+                has_files = bool(jobs)
+                jobs = [job for job in jobs if job[0] not in handled]
                 if jobs and media_dispatcher is not None and str(settings.platform) == "telegram":
                     statuses = media_dispatcher.enqueue_batch(
                         chat_id,
@@ -303,24 +330,24 @@ def dispatch_payment_result_batch(*, settings, api, state: BotState, site_api: S
                                 "full": sum(job_status == "full" for job_status in item_statuses),
                             },
                         )
-                queued = sum(job_status == "queued" for job_status in statuses)
+                queued = len(already_queued) + sum(job_status == "queued" for job_status in statuses)
                 deferred = sum(
-                    job_status in {"full", "rate-limited", "cooldown", "missing", "denied"}
+                    job_status in {"full", "rate-limited", "cooldown", "missing", "denied", "unavailable"}
                     for job_status in statuses
                 )
                 order["cartItems"] = cart_items
                 order["fulfillment"] = {
                     "kind": "cart",
                     "text": (
-                        f"{to_persian_digits(queued)} فایل خریداری‌شده به‌صورت خودکار وارد صف امن شد."
+                        f"{to_persian_digits(queued)} فایل خریدت همین حالا برایت ارسال می‌شود."
                         if queued and not deferred
                         else (
-                            "دسترسی‌های سبد فعال شد؛ برای تکمیل ارسال فایل‌های باقی‌مانده از دکمهٔ زیر استفاده کن."
-                            if jobs
+                            "خریدت فعال شد. فایل‌ها کم‌کم می‌رسند؛ اگر چیزی نرسید دکمهٔ زیر را بزن."
+                            if has_files
                             else "همهٔ دسترسی‌های سبد خرید فعال شد."
                         )
                     ),
-                    **({"action": f"cart-deliver:{order_token}"} if jobs else {}),
+                    **({"action": f"cart-deliver:{order_token}"} if has_files else {}),
                 }
             except (TypeError, ValueError, RuntimeError):
                 counts["failed"] += 1
@@ -406,10 +433,9 @@ def dispatch_payment_result_batch(*, settings, api, state: BotState, site_api: S
                     )
                     counts["activated"] += 1
                     order["fulfillment"] = {
-                        "text": (
-                            f"اشتراک {entitlement.get('billingPeriod') or ''} فعال شد؛ "
-                            "اکنون می‌توانی از بخش جزوات ادامه بدهی."
-                        )
+                        "kind": "term_subscription",
+                        "text": f"اشتراک {billing_period_label(entitlement.get('billingPeriod'))} فعال شد.",
+                        "action": "notes",
                     }
                 except (TypeError, ValueError, RuntimeError):
                     counts["failed"] += 1
@@ -566,9 +592,13 @@ def dispatch_navid_group_batch(*, settings, api, state: BotState, site_api: Site
             )
             state.mark_notification_delivery(receipt_id)
             counts["sent"] += 1
-            site_api.ack_navid_group_delivery(settings.owner_id, delivery_id, delivered=True)
-            counts["acknowledged"] += 1
-        except (BotApiError, SiteApiError):
+            try:
+                # Already in the group: a lost ACK must never become a "failed".
+                site_api.ack_navid_group_delivery(settings.owner_id, delivery_id, delivered=True)
+                counts["acknowledged"] += 1
+            except SiteApiError as error:
+                logging.warning("Navid group ACK deferred code=%s", error.code)
+        except (BotApiError, SiteApiError, ValueError):
             counts["failed"] += 1
             try:
                 site_api.ack_navid_group_delivery(
@@ -577,6 +607,10 @@ def dispatch_navid_group_batch(*, settings, api, state: BotState, site_api: Site
             except SiteApiError:
                 pass
     return counts
+
+
+DIGEST_MAX_ATTEMPTS = 3
+DIGEST_SEND_GAP_SECONDS = 0.05
 
 
 def dispatch_daily_content_digest(
@@ -604,6 +638,11 @@ def dispatch_daily_content_digest(
         return result
 
     digest_date = local.strftime("%Y-%m-%d")
+    done_key = f"daily_content_digest_done:{settings.platform}"
+    if not force and state.runtime_value(done_key) == digest_date:
+        # Checked every minute until midnight: nothing left to read or send.
+        result["status"] = "already-done"
+        return result
     payload = state.daily_content_digest(digest_date)
     if payload is None:
         if str(settings.platform) != "telegram":
@@ -631,25 +670,47 @@ def dispatch_daily_content_digest(
     recipients = eligible_digest_recipients(directory)
     result["recipients"] = len(recipients)
     screen = render_daily_content_digest(payload)
+    retry_later = 0
     for user_id in recipients:
         if state.daily_content_digest_delivery_sent(digest_date, str(settings.platform), user_id):
             result["skipped"] = int(result["skipped"]) + 1
             continue
+        if state.daily_content_digest_attempts(digest_date, str(settings.platform), user_id) >= DIGEST_MAX_ATTEMPTS:
+            result["skipped"] = int(result["skipped"]) + 1
+            continue
+        started = False
         try:
-            api.send(user_id, screen.text, screen.keyboard)
-            state.record_daily_content_digest_delivery(
-                digest_date, str(settings.platform), user_id, sent=True
-            )
-            result["sent"] = int(result["sent"]) + 1
+            for part in split_long_message(screen.text):
+                api.send(user_id, part, screen.keyboard)
+                started = True
         except BotApiError as error:
-            state.record_daily_content_digest_delivery(
-                digest_date,
-                str(settings.platform),
-                user_id,
-                sent=False,
-                error=type(error).__name__,
-            )
+            if started:
+                # Sending it all again would repeat the part already read.
+                state.record_daily_content_digest_delivery(
+                    digest_date, str(settings.platform), user_id, sent=True
+                )
+                result["sent"] = int(result["sent"]) + 1
+                continue
+            # A blocked bot or closed account stays that way tonight.
+            attempts = 1 if error.transient else DIGEST_MAX_ATTEMPTS
+            for _attempt in range(attempts):
+                state.record_daily_content_digest_delivery(
+                    digest_date,
+                    str(settings.platform),
+                    user_id,
+                    sent=False,
+                    error=type(error).__name__,
+                )
+            retry_later += 1 if error.transient else 0
             result["failed"] = int(result["failed"]) + 1
+            continue
+        state.record_daily_content_digest_delivery(
+            digest_date, str(settings.platform), user_id, sent=True
+        )
+        result["sent"] = int(result["sent"]) + 1
+        time.sleep(DIGEST_SEND_GAP_SECONDS)
+    if not retry_later:
+        state.set_runtime_value(done_key, digest_date)
     result["status"] = "completed" if not result["failed"] else "partial"
     return result
 
@@ -670,6 +731,7 @@ def run_service(*, settings, api, platform_name: str) -> int:
         platform=settings.platform,
         timeout=getattr(settings, "site_timeout_seconds", 6.0),
         relay_secret=getattr(settings, "site_relay_secret", ""),
+        share_connections_with=site_api,
     )
     app = DentBotApp(
         api,
@@ -685,32 +747,17 @@ def run_service(*, settings, api, platform_name: str) -> int:
         required_channel_username=str(getattr(settings, "required_channel_username", "")),
         booklet_source_channel_id=int(getattr(settings, "booklet_source_channel_id", 0)),
         power_source_channel_id=int(getattr(settings, "power_source_channel_id", 0)),
-        paid_file_pdf_max_bytes=int(getattr(settings, "booklet_max_download_bytes", 20 * 1024 * 1024)),
     )
     media_dispatcher = None
-    if settings.platform == "telegram" and hasattr(settings, "booklet_temp_root"):
+    if settings.platform == "telegram":
         media_dispatcher = ProtectedMediaDispatcher(
             api=api,
             state=state,
             authorize=app.protected_media_access_allowed,
-            identity_provider=site_api.booklet_watermark_identity,
-            account_provider=site_api.account,
-            forwardable_student_number=settings.booklet_forwardable_student_number,
             original_booklet_delivery=os.getenv("DENT_BOT_ORIGINAL_BOOKLET_DELIVERY", "").strip() == "1",
-            original_booklet_source_chat_id=int(settings.booklet_source_channel_id),
-            fingerprint_key=settings.booklet_fingerprint_key,
-            watermark_font=settings.booklet_watermark_font,
-            temp_root=settings.booklet_temp_root,
-            qpdf_binary=settings.booklet_qpdf_binary,
-            max_download_bytes=settings.booklet_max_download_bytes,
+            original_booklet_source_chat_id=int(getattr(settings, "booklet_source_channel_id", 0)),
             workers=int(getattr(settings, "booklet_media_workers", 1)),
             max_queue=int(getattr(settings, "booklet_media_queue_size", 24)),
-            pdf_normalizer=str(getattr(settings, "booklet_pdf_normalizer", "none")),
-            raster_dpi=int(getattr(settings, "booklet_raster_dpi", 180)),
-            raster_jpeg_quality=int(getattr(settings, "booklet_raster_jpeg_quality", 88)),
-            max_output_bytes=int(getattr(settings, "booklet_max_output_bytes", 49 * 1024 * 1024)),
-            processing_timeout_seconds=int(getattr(settings, "booklet_processing_timeout_seconds", 300)),
-            orphan_max_age_seconds=int(getattr(settings, "booklet_orphan_max_age_seconds", 3600)),
             rate_window_seconds=int(getattr(settings, "booklet_rate_window_seconds", 60)),
             rate_max_requests=int(getattr(settings, "booklet_rate_max_requests", 12)),
             same_document_cooldown_seconds=int(
@@ -719,6 +766,7 @@ def run_service(*, settings, api, platform_name: str) -> int:
         )
         app.media_dispatcher = media_dispatcher
     stop_event = threading.Event()
+    unexpected_exit = threading.Event()
 
     def stop(_signum, _frame) -> None:
         stop_event.set()
@@ -737,14 +785,20 @@ def run_service(*, settings, api, platform_name: str) -> int:
             "site_api": background_site_api,
             "platform_name": platform_name,
             "stop_event": stop_event,
+            "unexpected_exit": unexpected_exit,
             "media_dispatcher": media_dispatcher,
+            "app": app,
         },
         name="dent-bot-background",
         daemon=True,
     )
     pending: deque[tuple[int, Future[None]]] = deque()
     fetch_offset = state.offset()
-    background.start()
+    if test_mode_enabled():
+        # Rehearsal bot: no site queue claims, reminders, digests or retries.
+        logging.warning("Dent1402Bot TEST MODE: background tasks disabled, site API read-only")
+    else:
+        background.start()
     try:
         with ThreadPoolExecutor(max_workers=getattr(settings, "update_workers", 8), thread_name_prefix="dent-bot-update") as executor:
             while not stop_event.is_set():
@@ -762,6 +816,8 @@ def run_service(*, settings, api, platform_name: str) -> int:
                         if update_id < fetch_offset:
                             continue
                         fetch_offset = update_id + 1
+                        if settings.platform == "telegram":
+                            app.invalidate_menu_membership(update)
                         pending.append((update_id, executor.submit(app.handle, update)))
                     failures = 0
                 except BotApiError as error:
@@ -777,7 +833,8 @@ def run_service(*, settings, api, platform_name: str) -> int:
             _persist_completed_updates(pending, state, platform_name)
     finally:
         stop_event.set()
-        background.join(timeout=5)
+        if background.ident is not None:
+            background.join(timeout=5)
         if media_dispatcher is not None:
             media_dispatcher.close()
         state.close()
@@ -787,7 +844,7 @@ def run_service(*, settings, api, platform_name: str) -> int:
         signal.signal(signal.SIGTERM, previous_sigterm)
         signal.signal(signal.SIGINT, previous_sigint)
         logging.info("Dent1402Bot %s polling service stopped", platform_name)
-    return 0
+    return 1 if unexpected_exit.is_set() else 0
 
 
 def _persist_completed_updates(
@@ -807,235 +864,197 @@ def _persist_completed_updates(
             state.save_offset(update_id + 1)
 
 
-def _run_background_tasks_core(*, settings, api, state, site_api, platform_name: str, stop_event: threading.Event, media_dispatcher=None) -> None:
-    next_account_disconnect_poll = 0.0
-    next_notification_poll = 0.0
-    next_payment_result_poll = 0.0
-    next_term_renewal_poll = 0.0
-    next_booklet_free_sync = 0.0
-    booklet_free_sync_ready = False
-    next_navid_check = 0.0
-    next_navid_group_poll = 0.0
-    next_daily_content_digest_poll = 0.0
-    next_theory_channel_poll = 0.0
-    next_final_exam_channel_poll = 0.0
-    next_booklet_delivery_retry = 0.0
+# Each known user's account and purchases are read again this often, a few at a time.
+SITE_MEMORY_SECONDS = 12 * 3600
+SITE_MEMORY_BATCH = 8
+
+
+def _run_background_tasks_core(*, settings, api, state, site_api, platform_name: str, stop_event: threading.Event, media_dispatcher=None, app=None) -> None:
+    """Run every periodic job on its own timer.
+
+    Each job returns how many seconds to wait before its next run. Whatever a
+    job raises is logged and only that job is delayed: a locked database or one
+    odd answer from the website used to end this thread and with it the bot.
+    """
+    is_telegram = getattr(settings, "platform", "") == "telegram"
+    poll = int(getattr(settings, "notification_poll_seconds", 30))
+    free_sync = {"ready": False}
+
+    def report(label: str, counts: dict, *keys: str) -> None:
+        logging.info("%s %s %s", platform_name, label, " ".join(f"{key}={counts[key]}" for key in keys))
+
+    def account_disconnects() -> float:
+        counts = dispatch_account_disconnect_batch(settings=settings, api=api, state=state, site_api=site_api)
+        if counts["claimed"]:
+            report("account disconnect", counts, "claimed", "sent", "acknowledged", "failed")
+        return poll
+
+    def notifications() -> float:
+        counts = dispatch_notification_batch(settings=settings, api=api, state=state, site_api=site_api)
+        if counts["claimed"]:
+            report("notification dispatch", counts, "claimed", "sent", "acknowledged", "failed")
+        return poll
+
+    def payment_results() -> float:
+        counts = dispatch_payment_result_batch(
+            settings=settings, api=api, state=state, site_api=site_api, media_dispatcher=media_dispatcher,
+        )
+        if counts["claimed"]:
+            report("payment result", counts, "claimed", "sent", "acknowledged", "failed")
+        return int(getattr(settings, "payment_result_poll_seconds", 30))
+
+    def subscription_booklets() -> float:
+        # Durable customer-requested delivery: only paid, active subscriptions
+        # pass the shared entitlement and media authorization gates.
+        counts = dispatch_verified_subscription_booklets(
+            settings=settings, api=api, state=state, site_api=site_api, media_dispatcher=media_dispatcher,
+        )
+        if counts["queued"]:
+            report("verified subscription booklet", counts, "queued")
+        return int(getattr(settings, "payment_result_poll_seconds", 30))
+
+    def site_exam_purchases() -> float:
+        status = dispatch_site_exam_purchases(settings=settings, api=api, state=state, site_api=site_api)
+        if status in {"sent", "refreshed"}:
+            logging.info("%s site exam purchase list %s", platform_name, status)
+        return 30
+
+    def booklet_free_sync() -> float:
+        free_sync["ready"] = False
+        roster = site_api.booklet_free_roster(settings.owner_id)
+        eligible = [dict(item) for item in roster.get("eligible", []) if isinstance(item, dict)]
+        sync = state.sync_automatic_booklet_entitlements(eligible, term=7)
+        free_sync["ready"] = True
+        if sync.get("effective"):
+            logging.info(
+                "%s booklet free access synced eligible=%s revoked=%s",
+                platform_name, sync.get("eligible", 0), sync.get("revoked", 0),
+            )
+        return 3600
+
+    def term_renewals() -> float:
+        if free_sync["ready"]:
+            counts = dispatch_term_renewal_batch(settings=settings, api=api, state=state)
+            if counts["claimed"]:
+                report("term renewal", counts, "claimed", "sent", "failed")
+        return 3600
+
+    def final_exam_channel() -> float:
+        status = dispatch_final_exam_channel(settings=settings, api=api, state=state, site_api=site_api)
+        if status == "sent":
+            logging.info("%s final exam timetable channel sent", platform_name)
+        return 3600 if status in {"sent", "already-sent", "disabled", "unconfigured"} else 60
+
+    def theory_channel() -> float:
+        status = dispatch_theory_channel_digest(settings=settings, api=api, state=state, site_api=site_api)
+        if status == "sent":
+            logging.info("%s public theory channel digest sent", platform_name)
+        return 60
+
+    def daily_content_digest() -> float:
+        counts = dispatch_daily_content_digest(settings=settings, api=api, state=state, site_api=site_api)
+        if int(counts.get("sent") or 0) or int(counts.get("failed") or 0):
+            report("daily content digest", counts, "recipients", "sent", "skipped", "failed", "status")
+        return 300 if int(counts.get("failed") or 0) else 60
+
+    def booklet_retries() -> float:
+        counts = media_dispatcher.retry_failed_deliveries(limit=20)
+        if counts["queued"] or counts["errors"]:
+            report("booklet retry", counts, "queued", "skipped", "errors")
+        return 180
+
+    def navid_daily() -> float:
+        status = dispatch_navid_daily(settings=settings, api=api, state=state, site_api=site_api)
+        if status not in {"disabled", "not-due", "completed", "throttled"}:
+            logging.info("%s Navid daily status=%s", platform_name, status)
+        return 60
+
+    def navid_group() -> float:
+        counts = dispatch_navid_group_batch(settings=settings, api=api, state=state, site_api=site_api)
+        if counts["claimed"]:
+            report("Navid group", counts, "claimed", "sent", "acknowledged", "failed")
+        return int(getattr(settings, "navid_group_poll_seconds", 60))
+
+    def hamiad_daily() -> float:
+        # Only starts the read; its own thread waits for the university.
+        hamiad_center(app).read_daily(platform=str(getattr(settings, "platform", "")))
+        return 60
+
+    site_memory_checked: dict[int, float] = {}
+
+    def site_memory() -> float:
+        # Keeps the copies the bot works with while the website is unreachable.
+        now = time.monotonic()
+        if len(site_memory_checked) > 5000:
+            site_memory_checked.clear()
+        due_users = []
+        for user_id in state.known_private_bot_users():
+            if now - site_memory_checked.get(user_id, -SITE_MEMORY_SECONDS) < SITE_MEMORY_SECONDS:
+                continue
+            age = app._site_memory.account_age(user_id)
+            if age is not None and age < SITE_MEMORY_SECONDS and user_id in site_memory_checked:
+                continue
+            due_users.append(user_id)
+        refs = [
+            str(item.get("ref") or "") for item in state.payment_offers(include_inactive=True)
+            if str(dict(item.get("fulfillment") or {}).get("kind") or "") == "paid_file"
+        ] if is_telegram else []
+        for user_id in due_users[:SITE_MEMORY_BATCH]:
+            account = app._account_cache.get(user_id, site_api.account, refresh=True)
+            if refs and account_is_linked(account):
+                answer = site_api.payment_product_states(user_id, refs[:200])
+                app._site_memory.save_product_states(user_id, dict(answer.get("states") or {}))
+            site_memory_checked[user_id] = now
+        if due_users and len(due_users) <= SITE_MEMORY_BATCH:
+            logging.info("%s site memory is complete users=%s", platform_name, len(site_memory_checked))
+        return 15 if len(due_users) > SITE_MEMORY_BATCH else 600
+
+    # (name, job, seconds to wait after a failure)
+    jobs: list[tuple[str, Callable[[], float], float]] = [
+        ("account disconnect", account_disconnects, poll),
+        ("notification dispatch", notifications, poll),
+        ("payment result", payment_results, 30),
+        ("verified subscription booklet", subscription_booklets, 30),
+        ("site exam purchase list", site_exam_purchases, 120),
+    ]
+    if is_telegram:
+        jobs += [("booklet free access sync", booklet_free_sync, 600), ("term renewal", term_renewals, 600)]
+    jobs += [
+        ("final exam channel", final_exam_channel, 60),
+        ("theory channel digest", theory_channel, 60),
+        ("daily content digest", daily_content_digest, 300),
+    ]
+    if media_dispatcher is not None:
+        jobs.append(("booklet delivery retry", booklet_retries, 180))
+    jobs += [("Navid daily", navid_daily, 60), ("Navid group", navid_group, 60)]
+    if app is not None:
+        jobs.append(("Hamiad daily read", hamiad_daily, 600))
+        if getattr(app, "_site_memory", None) is not None:
+            jobs.append(("site memory", site_memory, 120))
+
+    due = {name: 0.0 for name, _job, _delay in jobs}
     while not stop_event.is_set():
-        now = time.monotonic()
-        if now >= next_account_disconnect_poll:
+        for name, job, failure_delay in jobs:
+            if stop_event.is_set():
+                break
+            if time.monotonic() < due[name]:
+                continue
             try:
-                disconnect_counts = dispatch_account_disconnect_batch(
-                    settings=settings,
-                    api=api,
-                    state=state,
-                    site_api=site_api,
-                )
-                if disconnect_counts["claimed"]:
-                    logging.info(
-                        "%s account disconnect claimed=%s sent=%s acknowledged=%s failed=%s",
-                        platform_name,
-                        disconnect_counts["claimed"],
-                        disconnect_counts["sent"],
-                        disconnect_counts["acknowledged"],
-                        disconnect_counts["failed"],
-                    )
-            except SiteApiError as error:
-                logging.warning("%s account disconnect dispatch unavailable code=%s", platform_name, error.code)
-            next_account_disconnect_poll = time.monotonic() + int(
-                getattr(settings, "notification_poll_seconds", 30)
-            )
-        now = time.monotonic()
-        if now >= next_notification_poll:
-            try:
-                counts = dispatch_notification_batch(settings=settings, api=api, state=state, site_api=site_api)
-                if counts["claimed"]:
-                    logging.info(
-                        "%s notification dispatch claimed=%s sent=%s acknowledged=%s failed=%s",
-                        platform_name,
-                        counts["claimed"],
-                        counts["sent"],
-                        counts["acknowledged"],
-                        counts["failed"],
-                    )
-            except SiteApiError as error:
-                logging.warning("%s notification dispatch unavailable code=%s", platform_name, error.code)
-            next_notification_poll = time.monotonic() + int(getattr(settings, "notification_poll_seconds", 30))
-        now = time.monotonic()
-        if now >= next_payment_result_poll:
-            try:
-                payment_counts = dispatch_payment_result_batch(
-                    settings=settings,
-                    api=api,
-                    state=state,
-                    site_api=site_api,
-                    media_dispatcher=media_dispatcher,
-                )
-                if payment_counts["claimed"]:
-                    logging.info(
-                        "%s payment result claimed=%s sent=%s acknowledged=%s failed=%s",
-                        platform_name,
-                        payment_counts["claimed"],
-                        payment_counts["sent"],
-                        payment_counts["acknowledged"],
-                        payment_counts["failed"],
-                    )
-            except SiteApiError as error:
-                logging.warning("%s payment result unavailable code=%s", platform_name, error.code)
-            # Durable customer-requested delivery: only paid, active subscriptions
-            # pass the shared entitlement and media authorization gates.
-            try:
-                delivery_counts = dispatch_verified_subscription_booklets(
-                    settings=settings, api=api, state=state,
-                    site_api=site_api, media_dispatcher=media_dispatcher,
-                )
-                if delivery_counts["queued"]:
-                    logging.info("%s verified subscription booklet queued=%s", platform_name, delivery_counts["queued"])
-            except (SiteApiError, BotApiError, ValueError) as error:
-                logging.warning("%s verified subscription booklet deferred: %s", platform_name, type(error).__name__)
-            next_payment_result_poll = time.monotonic() + int(
-                getattr(settings, "payment_result_poll_seconds", 30)
-            )
-        now = time.monotonic()
-        if now >= next_booklet_free_sync:
-            booklet_free_sync_ready = False
-            if getattr(settings, "platform", "") == "telegram":
-                try:
-                    roster = site_api.booklet_free_roster(settings.owner_id)
-                    eligible = [
-                        dict(item)
-                        for item in roster.get("eligible", [])
-                        if isinstance(item, dict)
-                    ]
-                    sync = state.sync_automatic_booklet_entitlements(eligible, term=7)
-                    booklet_free_sync_ready = True
-                    if sync.get("effective"):
-                        logging.info(
-                            "%s booklet free access synced eligible=%s revoked=%s",
-                            platform_name,
-                            sync.get("eligible", 0),
-                            sync.get("revoked", 0),
-                        )
-                except (SiteApiError, ValueError):
-                    logging.exception("%s booklet free access sync failed", platform_name)
-            next_booklet_free_sync = time.monotonic() + 3600
-        now = time.monotonic()
-        if now >= next_term_renewal_poll:
-            if getattr(settings, "platform", "") == "telegram" and booklet_free_sync_ready:
-                try:
-                    renewal_counts = dispatch_term_renewal_batch(settings=settings, api=api, state=state)
-                    if renewal_counts["claimed"]:
-                        logging.info(
-                            "%s term renewal claimed=%s sent=%s failed=%s",
-                            platform_name, renewal_counts["claimed"], renewal_counts["sent"], renewal_counts["failed"],
-                        )
-                except Exception:
-                    logging.exception("%s term renewal dispatch failed", platform_name)
-            next_term_renewal_poll = time.monotonic() + 3600
-        now = time.monotonic()
-        if now >= next_final_exam_channel_poll:
-            interval = 60
-            try:
-                status = dispatch_final_exam_channel(
-                    settings=settings, api=api, state=state, site_api=site_api,
-                )
-                if status == "sent":
-                    logging.info("%s final exam timetable channel sent", platform_name)
-                if status in {"sent", "already-sent", "disabled", "unconfigured"}:
-                    interval = 3600
-            except SiteApiError as error:
-                logging.warning("%s final exam channel unavailable code=%s", platform_name, error.code)
-            except Exception as error:
-                logging.warning("%s final exam channel failed type=%s", platform_name, type(error).__name__)
-            next_final_exam_channel_poll = time.monotonic() + interval
-        now = time.monotonic()
-        if now >= next_theory_channel_poll:
-            try:
-                status = dispatch_theory_channel_digest(
-                    settings=settings, api=api, state=state, site_api=site_api,
-                )
-                if status == "sent":
-                    logging.info("%s public theory channel digest sent", platform_name)
-            except SiteApiError as error:
-                logging.warning("%s theory channel digest unavailable code=%s", platform_name, error.code)
-            except Exception as error:
-                logging.warning("%s theory channel digest failed type=%s", platform_name, type(error).__name__)
-            next_theory_channel_poll = time.monotonic() + 60
-        now = time.monotonic()
-        if now >= next_daily_content_digest_poll:
-            try:
-                digest_counts = dispatch_daily_content_digest(
-                    settings=settings,
-                    api=api,
-                    state=state,
-                    site_api=site_api,
-                )
-                if digest_counts.get("status") in {"completed", "partial"} and (
-                    int(digest_counts.get("sent") or 0) or int(digest_counts.get("failed") or 0)
-                ):
-                    logging.info(
-                        "%s daily content digest recipients=%s sent=%s skipped=%s failed=%s status=%s",
-                        platform_name,
-                        digest_counts.get("recipients", 0),
-                        digest_counts.get("sent", 0),
-                        digest_counts.get("skipped", 0),
-                        digest_counts.get("failed", 0),
-                        digest_counts.get("status", ""),
-                    )
-            except SiteApiError as error:
-                logging.warning("%s daily content digest unavailable code=%s", platform_name, error.code)
-            except Exception:
-                logging.exception("%s daily content digest failed", platform_name)
-            next_daily_content_digest_poll = time.monotonic() + 60
-        now = time.monotonic()
-        if media_dispatcher is not None and now >= next_booklet_delivery_retry:
-            try:
-                counts = media_dispatcher.retry_failed_deliveries(limit=20)
-                if counts["queued"] or counts["errors"]:
-                    logging.info(
-                        "%s booklet retry queued=%s skipped=%s errors=%s",
-                        platform_name, counts["queued"], counts["skipped"], counts["errors"],
-                    )
-            except Exception:
-                logging.exception("%s booklet delivery retry failed", platform_name)
-            next_booklet_delivery_retry = time.monotonic() + 180
-        now = time.monotonic()
-        if now >= next_navid_check:
-            try:
-                navid_status = dispatch_navid_daily(
-                    settings=settings,
-                    api=api,
-                    state=state,
-                    site_api=site_api,
-                )
-                if navid_status not in {"disabled", "not-due", "completed", "throttled"}:
-                    logging.info("%s Navid daily status=%s", platform_name, navid_status)
+                wait = float(job())
             except (SiteApiError, BotApiError) as error:
-                logging.warning("%s Navid daily unavailable type=%s", platform_name, type(error).__name__)
-            next_navid_check = time.monotonic() + 60
-        now = time.monotonic()
-        if now >= next_navid_group_poll:
-            try:
-                group_counts = dispatch_navid_group_batch(
-                    settings=settings, api=api, state=state, site_api=site_api
+                wait = failure_delay
+                logging.warning(
+                    "%s %s unavailable type=%s code=%s",
+                    platform_name, name, type(error).__name__, getattr(error, "code", ""),
                 )
-                if group_counts["claimed"]:
-                    logging.info(
-                        "%s Navid group claimed=%s sent=%s acknowledged=%s failed=%s",
-                        platform_name,
-                        group_counts["claimed"],
-                        group_counts["sent"],
-                        group_counts["acknowledged"],
-                        group_counts["failed"],
-                    )
-            except SiteApiError as error:
-                logging.warning("%s Navid group unavailable code=%s", platform_name, error.code)
-            next_navid_group_poll = time.monotonic() + int(
-                getattr(settings, "navid_group_poll_seconds", 60)
-            )
+            except Exception:
+                wait = failure_delay
+                logging.exception("%s %s failed", platform_name, name)
+            due[name] = time.monotonic() + wait
         stop_event.wait(1)
 
 
-def _run_background_tasks(*, settings, api, state, site_api, platform_name: str, stop_event: threading.Event, media_dispatcher=None) -> None:
+def _run_background_tasks(*, settings, api, state, site_api, platform_name: str, stop_event: threading.Event, unexpected_exit: threading.Event, media_dispatcher=None, app=None) -> None:
     classops_background = threading.Thread(
         target=run_classops_background_loop,
         kwargs={
@@ -1059,7 +1078,13 @@ def _run_background_tasks(*, settings, api, state, site_api, platform_name: str,
             platform_name=platform_name,
             stop_event=stop_event,
             media_dispatcher=media_dispatcher,
+            app=app,
         )
     finally:
+        if not stop_event.is_set():
+            # Nobody asked to stop: end the process with an error so that
+            # systemd starts it again instead of leaving a silent half-bot.
+            logging.error("%s background jobs ended unexpectedly", platform_name)
+            unexpected_exit.set()
         stop_event.set()
         classops_background.join(timeout=5)

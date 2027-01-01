@@ -18,4 +18,7 @@ def home(
 def section(name: str, site_url: str, *, is_owner: bool) -> Screen:
     if name == "admin" and is_owner:
         return owner_management_screen()
+    if name not in {"exams", "notes", "grades", "account", "notifications", "help"}:
+        # A button from an old message opens today's menu, not the retired one.
+        return canonical_home_screen(is_owner=is_owner)
     return base_section(name, site_url, is_owner=is_owner)

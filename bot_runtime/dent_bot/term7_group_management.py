@@ -237,7 +237,7 @@ def _student_screen(row: dict[str, Any]) -> Screen:
     subscription = (
         "رایگان · فعال‌سازی خودکار ماهانه"
         if booklet.get("freeSubscriptionEligible") is True
-        else "۱۵۰٬۰۰۰ تومان در ماه"
+        else "با پرداخت ماهانه"
     )
     fallback.extend(("", f"<code>اشتراک جزوات</code>  <b>{subscription}</b>"))
     rich.append(f"<p><b>اشتراک جزوات:</b> {subscription}</p>")
@@ -421,7 +421,7 @@ def _booklet_member_screen(row: dict[str, Any]) -> Screen:
     subscription = (
         "رایگان · فعال‌سازی خودکار ماهانه"
         if profile.get("freeSubscriptionEligible") is True
-        else "۱۵۰٬۰۰۰ تومان در ماه"
+        else "با پرداخت ماهانه"
     )
     fallback = [
         f"<b>📝 {html.escape(name)}</b>",
@@ -530,9 +530,23 @@ def _handle_term7(app: DentBotApp, callback: dict[str, Any]) -> None:
         return
 
     action = _strip_callback(callback.get("data"))
+    if user_id != int(getattr(app, "owner_id", -1)):
+        # The website refuses this too; do not even ask it for the class list.
+        show(Screen(
+            frame("گروه‌بندی ترم ۷", "این بخش فقط برای مدیریت کلاس است."),
+            keyboard([button("👥 گروه‌بندی من", action="c3:g"), button("🏠 خانه", action="home")]),
+        ))
+        return
     try:
-        roster = _roster(app, user_id)
-        booklet_payload = _booklet_payload(app, user_id)
+        if action.startswith(("t7:u:", "t7:l:", "t7:bu:", "t7:bl:")):
+            views = getattr(app, "_class_views", None)
+            if isinstance(views, dict):
+                views.clear()
+        # Only the parts a screen shows are requested.
+        needs_booklet = action == "t7" or action.startswith(("t7:bg", "t7:bv:", "t7:bs:", "t7:bc:"))
+        needs_roster = not action.startswith(("t7:b", "t7:u:", "t7:l:"))
+        roster = _roster(app, user_id) if needs_roster else []
+        booklet_payload = _booklet_payload(app, user_id) if needs_booklet else {}
         if action == "t7":
             show(_home_screen(roster, booklet_payload))
             return
@@ -649,7 +663,7 @@ def _handle_term7(app: DentBotApp, callback: dict[str, Any]) -> None:
             updated = _find_student(_roster(app, user_id), student_number)
             show(_student_screen(updated) if updated else _home_screen(_roster(app, user_id), _booklet_payload(app, user_id)))
             return
-        show(_home_screen(roster, booklet_payload))
+        show(_home_screen(roster, booklet_payload or _booklet_payload(app, user_id)))
     except (SiteApiError, ValueError):
         show(
             Screen(

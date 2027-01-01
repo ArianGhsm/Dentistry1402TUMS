@@ -2,7 +2,11 @@ from __future__ import annotations
 
 import html
 import logging
+import threading
+import time
+from datetime import date, datetime
 
+from .account_cache import account_entry_allowed, site_is_unreachable
 from .ai_booklets import (
     AI_BOOKLET_CONTENT_KIND,
     AI_BOOKLET_PRICE_RIALS,
@@ -23,10 +27,10 @@ from .booklets import (
     source_records_from_channel_post,
 )
 from .booklet_sources import source_policy_for_channel
-from .cart import cart_checkout_request_id
+from .cart import CHECKOUT_FAILED_TEXT, cart_checkout_request_id
 from .message_frames import frame_error
 from .payments import identity_from_account
-from .persian_datetime import to_persian_digits
+from .persian_datetime import tehran_timezone, to_persian_digits
 from .site_api import SiteApiError
 from .regular_booklet_sources import course_regular_booklets
 from .subscriptions import policy_is_effective, subscription_identity_from_account
@@ -45,8 +49,33 @@ from .ui import (
 )
 
 
+# One live permission check covers the files of one tap (a 12-file package used
+# to repeat the same website and channel requests up to 36 times).
+DELIVERY_CHECK_SECONDS = 30.0
+# The syllabus is the same for everyone and changes a few times a week.
+CATALOG_FRESH_SECONDS = 120.0
+CATALOG_STALE_SECONDS = 3600.0
+CATALOG_OUTAGE_SECONDS = 86400.0
+# The request surely never reached the website (unlike SITE_OUTCOME_UNKNOWN).
+SITE_CLOSED_CODES = frozenset({"SITE_UNAVAILABLE", "SITE_CIRCUIT_OPEN"})
+
+
+STUDY_PACK_EXAMS = (
+    (date(2026, 11, 1), "🦷 کوییز پنجم مبانی اندو ۲ · یکشنبه ۱۰ آبان"),
+    (date(2026, 11, 3), "🔬 امتحان پاتولوژی عملی ۱ · سه‌شنبه ۱۲ آبان"),
+)
+
+
+def _upcoming_exam_lines(today: date) -> str:
+    lines = [text for day, text in STUDY_PACK_EXAMS if day >= today]
+    return "<blockquote>" + "\n".join(lines) + "</blockquote>\n\n" if lines else ""
+
+
 class BookletAppWorkflows:
     """Shared-syllabus Booklets flow, isolated from the central bot router."""
+
+    _catalog_snapshot: tuple[float, dict] | None = None
+    _catalog_refreshing = False
 
     @staticmethod
     def _is_booklet_action(name: str) -> bool:
@@ -54,6 +83,7 @@ class BookletAppWorkflows:
             (
                 "booklet-course:",
                 "booklet-dentnotes:",
+                "booklet-fastreviews:",
                 "booklet-bulk:",
                 "booklet-session:",
                 "booklet-resource:",
@@ -71,7 +101,44 @@ class BookletAppWorkflows:
             )
         )
 
-    def _booklet_catalog(self, user_id: int) -> dict:
+    def _booklet_catalog(self, user_id: int, *, refresh: bool = False) -> dict:
+        """Shared, read-only syllabus: one copy per process instead of one request per tap."""
+        snapshot = self._catalog_snapshot
+        age = time.monotonic() - snapshot[0] if snapshot is not None else 0.0
+        if snapshot is not None and not refresh:
+            if age < CATALOG_FRESH_SECONDS:
+                return snapshot[1]
+            if age < CATALOG_STALE_SECONDS:
+                self._refresh_catalog_behind(user_id)
+                return snapshot[1]
+        try:
+            return self._load_booklet_catalog(user_id)
+        except SiteApiError as error:
+            if snapshot is not None and age < CATALOG_OUTAGE_SECONDS:
+                logging.warning("booklet catalog served from memory code=%s", error.code)
+                return snapshot[1]
+            saved = self._site_memory.catalog() if site_is_unreachable(error) else None
+            if saved is not None:
+                logging.warning("booklet catalog served from the saved copy code=%s", error.code)
+                return saved
+            raise
+
+    def _refresh_catalog_behind(self, user_id: int) -> None:
+        if self._catalog_refreshing:
+            return
+        self._catalog_refreshing = True
+
+        def run() -> None:
+            try:
+                self._load_booklet_catalog(user_id)
+            except Exception as error:
+                logging.info("booklet catalog refresh skipped type=%s", type(error).__name__)
+            finally:
+                self._catalog_refreshing = False
+
+        threading.Thread(target=run, name="dent-catalog-refresh", daemon=True).start()
+
+    def _load_booklet_catalog(self, user_id: int) -> dict:
         if self.site_api is None:
             raise SiteApiError("منبع مشترک طرح درس فعلاً در دسترس نیست.", code="SITE_UNAVAILABLE")
         catalog = dict(self.site_api.booklet_catalog(user_id) or {})
@@ -81,13 +148,18 @@ class BookletAppWorkflows:
             or not isinstance(catalog.get("courses"), list)
         ):
             raise SiteApiError("نسخهٔ طرح درس جزوات معتبر نیست.", code="INVALID_BOOKLET_CATALOG")
+        self._catalog_snapshot = (time.monotonic(), catalog)
+        try:
+            self._site_memory.save_catalog(catalog)
+        except Exception:
+            logging.exception("booklet catalog copy was not saved")
         return catalog
 
     def _booklet_access_screen(self, user_id: int) -> tuple[bool, Screen | None]:
         if user_id == self.owner_id:
             return True, None
         policy = self.state.term_access_policy(7) or {}
-        account = self.site_api.account(user_id) if self.site_api is not None else {}
+        account = self._account_snapshot(user_id) if self.site_api is not None else {}
         identity = subscription_identity_from_account(account)
         booklet_profile = (
             dict(account.get("bookletProfile") or {})
@@ -151,7 +223,7 @@ class BookletAppWorkflows:
         if message_id <= 0:
             return
         try:
-            catalog = self._booklet_catalog(self.owner_id)
+            catalog = self._booklet_catalog(self.owner_id, refresh=True)
         except SiteApiError as error:
             logging.warning("booklet source catalog refresh skipped code=%s", error.code)
             return
@@ -172,76 +244,102 @@ class BookletAppWorkflows:
         )
 
     def booklet_access_allowed(self, user_id: int, source: dict) -> bool:
-        """Fresh entitlement check for every protected-media delivery."""
+        """Live yes/no check; anything that could not be verified is a no."""
+        try:
+            return self._booklet_access_decision(user_id, source, max_age=0.0)
+        except (SiteApiError, BotApiError, AttributeError, TypeError, ValueError):
+            return False
+
+    def _booklet_shown_as_open(self, user_id: int, source: dict) -> bool:
+        """For drawing a menu only: the snapshot is enough, the tap is checked live."""
         if self.platform != "telegram":
             return False
-        term = int(source.get("term") or 0)
-        course_tag = str(source.get("courseTag") or "").strip()
-        course_code = str(source.get("courseCode") or "").strip()
-        content_kind = str(source.get("contentKind") or "").strip()
-        if term != 7 or not course_tag:
+        if user_id == self.owner_id:
+            return True
+        try:
+            account = self._account_snapshot(user_id)
+            return self._account_opens_booklet(account, source)
+        except (SiteApiError, AttributeError, TypeError, ValueError):
             return False
 
-        if content_kind == AI_BOOKLET_CONTENT_KIND:
-            if not course_code or self.site_api is None:
-                return False
-            try:
-                account = self.site_api.account(user_id)
-                identity = subscription_identity_from_account(account)
-                if identity is None:
-                    return False
-                if self.required_channel_username:
-                    if not bool(self.api.is_chat_member(f"@{self.required_channel_username}", user_id)):
-                        return False
-                return self.state.has_ai_booklet_access(
-                    identity.subject_key,
-                    term=term,
-                    course_code=course_code,
-                    session_no=int(source.get("sessionNo") or 0),
-                )
-            except (SiteApiError, BotApiError, AttributeError, TypeError, ValueError):
-                return False
+    def _booklet_access_decision(
+        self, user_id: int, source: dict, *, max_age: float = DELIVERY_CHECK_SECONDS
+    ) -> bool:
+        """Permission check before a file is queued and again before it is sent.
 
-        if user_id == self.owner_id:
+        A batch of files for one student shares one live account and channel
+        check for a few seconds. While the website is unreachable its last
+        answer about this student counts, so files keep going out. Raises
+        SiteApiError/BotApiError when nothing is known, which is not a refusal.
+        """
+        if self.platform != "telegram":
+            return False
+        if int(source.get("term") or 0) != 7 or not str(source.get("courseTag") or "").strip():
+            return False
+        is_ai = str(source.get("contentKind") or "").strip() == AI_BOOKLET_CONTENT_KIND
+        if is_ai and not str(source.get("courseCode") or "").strip():
+            return False
+        if user_id == self.owner_id and not is_ai:
             return True
         if self.site_api is None:
             return False
-        try:
-            account = self.site_api.account(user_id)
-            authorized = bool(
-                account.get("linked") is True and account.get("authComplete") is True
-            ) or bool(
-                isinstance(account.get("onboardingProfile"), dict)
-                and str(account["onboardingProfile"].get("verifiedAt") or "").strip()
-                and not account["onboardingProfile"].get("isClassMember")
-            )
-            if not authorized:
-                return False
-            if self.required_channel_username:
-                if not bool(self.api.is_chat_member(f"@{self.required_channel_username}", user_id)):
-                    return False
-            identity = subscription_identity_from_account(account)
-            booklet_profile = (
-                dict(account.get("bookletProfile") or {})
-                if isinstance(account.get("bookletProfile"), dict)
-                else {}
-            )
-            if identity is not None and booklet_profile.get("freeSubscriptionEligible") is True:
-                self.state.ensure_automatic_booklet_entitlement(
-                    student_number=identity.student_number,
-                    display_name=identity.display_name,
-                    term=term,
-                )
-                return True
-            if identity is not None:
-                self.state.revoke_automatic_booklet_entitlement(
-                    student_number=identity.student_number,
-                    term=term,
-                )
-            decision = self.state.term_access_decision(identity.subject_key if identity else "", term)
-            return bool(decision.get("allowed"))
-        except (SiteApiError, BotApiError, AttributeError, TypeError, ValueError):
+        account = self._account_cache.get(
+            user_id, self.site_api.account, max_age=max_age, offline_ok=True,
+        )
+        if not self._account_opens_booklet(account, source):
             return False
+        return self._is_current_channel_member(user_id, max_age=max_age)
+
+    def _is_current_channel_member(self, user_id: int, *, max_age: float) -> bool:
+        if not self.required_channel_username:
+            return True
+        now = time.monotonic()
+        with self._menu_membership_lock:
+            epoch = self._menu_membership_epoch
+            checked = self._delivery_membership.get(user_id)
+        if checked is not None and checked[0] == epoch and now - checked[1] < max_age:
+            return True
+        member = bool(self.api.is_chat_member(f"@{self.required_channel_username}", user_id))
+        with self._menu_membership_lock:
+            if member:
+                if len(self._delivery_membership) >= 4096:
+                    self._delivery_membership.clear()
+                self._delivery_membership[user_id] = (epoch, now)
+            else:
+                self._delivery_membership.pop(user_id, None)
+        return member
+
+    def _account_opens_booklet(self, account: dict, source: dict) -> bool:
+        term = int(source.get("term") or 0)
+        identity = subscription_identity_from_account(account)
+        if str(source.get("contentKind") or "").strip() == AI_BOOKLET_CONTENT_KIND:
+            return identity is not None and self.state.has_ai_booklet_access(
+                identity.subject_key,
+                term=term,
+                course_code=str(source.get("courseCode") or "").strip(),
+                session_no=int(source.get("sessionNo") or 0),
+            )
+        if not account_entry_allowed(account):
+            return False
+        booklet_profile = (
+            dict(account.get("bookletProfile") or {})
+            if isinstance(account.get("bookletProfile"), dict)
+            else {}
+        )
+        if identity is not None and booklet_profile.get("freeSubscriptionEligible") is True:
+            self.state.ensure_automatic_booklet_entitlement(
+                student_number=identity.student_number,
+                display_name=identity.display_name,
+                term=term,
+            )
+            return True
+        if identity is not None:
+            self.state.revoke_automatic_booklet_entitlement(
+                student_number=identity.student_number,
+                term=term,
+            )
+        decision = self.state.term_access_decision(identity.subject_key if identity else "", term)
+        return bool(decision.get("allowed"))
 
     def _handle_booklet_action(
         self,
@@ -267,7 +365,7 @@ class BookletAppWorkflows:
                 or (
                     name.startswith("booklet-resource:")
                     and name.rsplit(":", 1)[-1]
-                    not in {AI_BOOKLET_CONTENT_KIND, "dentnote", "flashcard"}
+                    not in {AI_BOOKLET_CONTENT_KIND, "dentnote", "flashcard", "fast_review"}
                 )
             )
             if regular_resource:
@@ -280,27 +378,37 @@ class BookletAppWorkflows:
         except SiteApiError as error:
             if error.code == "PAYMENT_PHONE_REQUIRED":
                 screen = payment_phone_required_screen()
+            elif error.code in SITE_CLOSED_CODES and self._is_purchase_action(name):
+                screen = self._purchase_unavailable_screen()
             else:
                 screen = Screen(
                     frame_error(str(error)),
                     keyboard(
-                        [button("↻ تلاش دوباره", action="notes")],
-                        [button("🏠 منوی اصلی", action="home")],
+                        [button("🔄 تلاش دوباره", action=name if len(name) <= 60 else "notes", style="primary")],
+                        [button("📚 جزوات", action="notes"), button("🏠 خانه", action="home")],
                     ),
                 )
+        except BotApiError:
+            raise
+        except Exception:
+            logging.exception("booklet screen failed action=%s", name.split(":", 1)[0])
+            screen = Screen(
+                frame_error("این بخش باز نشد؛ یک بار دیگر امتحان کن."),
+                keyboard(
+                    [button("🔄 تلاش دوباره", action="notes", style="primary")],
+                    [button("🏠 خانه", action="home")],
+                ),
+            )
         self._render_booklet_screen(chat_id, message_id, screen)
 
     def _booklet_courses_screen(self, catalog: dict) -> Screen:
-        # Course-specific paid materials belong above that course's sessions.
-        # Keep the independent exam-bundle entry in the global index.
-        featured = (
-            [("🎁 بسته‌های ویژهٔ امتحانات", "study-packs")]
-            if course_by_key(catalog, ENDO_COURSE_KEY) is not None
-            else []
-        )
-        return booklet_courses_screen(catalog, featured_actions=featured)
+        # Paid materials belong above the sessions of their own course. The exam
+        # bundles left this list after their exams (10 and 12 Aban).
+        return booklet_courses_screen(catalog)
 
-    def _course_dentnote_entries(self, catalog: dict, course_key: str) -> list[tuple[dict, int]]:
+    def _course_dentnote_entries(
+        self, catalog: dict, course_key: str, content_kind: str = "dentnote",
+    ) -> list[tuple[dict, int]]:
         """Find active, deliverable products from the canonical indexed media.
 
         One product may be indexed against many syllabus sessions. Deduplicate
@@ -319,12 +427,12 @@ class BookletAppWorkflows:
             if isinstance(session, dict) and 1 <= int(session.get("sessionNumber") or 0) <= 40
         }
         indexed_sessions = self.state.protected_media_session_counts_for_tag(
-            course_tag=tag, term=term, content_kind="dentnote",
+            course_tag=tag, term=term, content_kind=content_kind,
         )
         entries: dict[str, tuple[dict, int]] = {}
         for session_no in sorted(set(indexed_sessions) & valid_sessions):
             for source in self.state.protected_media_for_tag(
-                course_tag=tag, term=term, session_no=session_no, content_kind="dentnote",
+                course_tag=tag, term=term, session_no=session_no, content_kind=content_kind,
             ):
                 asset = self.state.paid_file_asset_for_source(source)
                 if asset is None:
@@ -340,29 +448,33 @@ class BookletAppWorkflows:
                         entries[ref] = (offer, session_no)
         return list(entries.values())
 
-    def _course_dentnotes_screen(self, user_id: int, catalog: dict, course_key: str) -> Screen:
+    def _course_dentnotes_screen(
+        self, user_id: int, catalog: dict, course_key: str, content_kind: str = "dentnote",
+    ) -> Screen:
+        label = "مرور سریع" if content_kind == "fast_review" else "دنت‌نوت"
+        icon = "⚡" if content_kind == "fast_review" else "📕"
         course = course_by_key(catalog, course_key)
         if course is None:
             return Screen(
-                frame_error("این درس در طرح درس مرجع پیدا نشد."),
+                frame_error("این درس در طرح درس پیدا نشد."),
                 keyboard([button("↩️ فهرست درس‌ها", action="notes")]),
             )
-        entries = self._course_dentnote_entries(catalog, course_key)
+        entries = self._course_dentnote_entries(catalog, course_key, content_kind)
         if not entries:
             return Screen(
-                frame_error("دنت‌نوت قابل خریدی برای این درس ثبت نشده است."),
+                frame_error(f"{label} قابل خریدی برای این درس ثبت نشده است."),
                 keyboard([button("↩️ جلسات درس", action=f"booklet-course:{course_key}")]),
             )
         if len(entries) == 1:
             return self._booklet_resource_screen(
-                f"booklet-resource:{course_key}:{entries[0][1]}:dentnote",
+                f"booklet-resource:{course_key}:{entries[0][1]}:{content_kind}",
                 user_id, catalog,
             )
         account = self._account_snapshot(user_id)
         identity = identity_from_account(account)
         rows = [
             [button(
-                str(offer.get("title") or "دنت‌نوت")[:38],
+                str(offer.get("title") or label)[:38],
                 action=f"payment-confirm:{offer['ref']}", style="primary",
             )]
             for offer, _session in entries
@@ -375,8 +487,8 @@ class BookletAppWorkflows:
             )
         rows.append([button("↩️ جلسات درس", action=f"booklet-course:{course_key}")])
         return Screen(
-            f"<b>📕 دنت‌نوت‌های {html.escape(str(course.get('courseTitle') or 'درس'))}</b>\n\n"
-            "<blockquote>محصول موردنظر را برای خرید یا دریافت فایل انتخاب کن.</blockquote>",
+            f"<b>{icon} {label}‌های {html.escape(str(course.get('courseTitle') or 'درس'))}</b>\n\n"
+            "برای خرید یا دریافت، فایل را انتخاب کن.",
             keyboard(*rows),
         )
 
@@ -462,10 +574,10 @@ class BookletAppWorkflows:
         course = course_by_key(catalog, course_key)
         back = keyboard(
             [button("↩️ جلسات درس", action=f"booklet-course:{course_key}")],
-            [button("🏠 منوی اصلی", action="home")],
+            [button("🏠 خانه", action="home")],
         ) if course else keyboard([button("↩️ فهرست درس‌ها", action="notes")])
         if course is None:
-            return Screen(frame_error("این درس در طرح درس مرجع پیدا نشد."), back)
+            return Screen(frame_error("این درس در طرح درس پیدا نشد."), back)
         sources = self._course_regular_booklets(catalog, course_key)
         if not sources:
             return Screen(
@@ -481,7 +593,7 @@ class BookletAppWorkflows:
                 return blocked
             return Screen(frame_error("دسترسی دریافت جزوات این درس تأیید نشد."), back)
         if self.media_dispatcher is None:
-            return Screen(frame_error("صف ارسال فایل فعلاً در دسترس نیست."), back)
+            return Screen(frame_error("ارسال فایل فعلاً ممکن نیست؛ چند دقیقه بعد دوباره امتحان کن."), back)
         statuses = self.media_dispatcher.enqueue_batch(
             user_id, [("booklet", int(source["id"])) for source in sources],
         )
@@ -503,9 +615,9 @@ class BookletAppWorkflows:
                 "پس از دریافت فایل‌های قبلی دوباره تلاش کن.</blockquote>"
             )
             back = keyboard(
-                [button("↻ تلاش دوباره", action=f"booklet-bulk:{course_key}")],
+                [button("🔄 تلاش دوباره", action=f"booklet-bulk:{course_key}")],
                 [button("↩️ جلسات درس", action=f"booklet-course:{course_key}")],
-                [button("🏠 منوی اصلی", action="home")],
+                [button("🏠 خانه", action="home")],
             )
         else:
             line += "\n<blockquote>فایل‌ها به‌ترتیب جلسات ارسال می‌شوند.</blockquote>"
@@ -522,7 +634,7 @@ class BookletAppWorkflows:
         regular_sources = self._course_regular_booklets(catalog, course_key)
         regular_count = (
             len(regular_sources)
-            if regular_sources and self.booklet_access_allowed(user_id, regular_sources[0])
+            if regular_sources and self._booklet_shown_as_open(user_id, regular_sources[0])
             else 0
         )
         dentnote_action = ""
@@ -530,17 +642,20 @@ class BookletAppWorkflows:
             dentnote_action = f"booklet-resource:{course_key}:{dentnotes[0][1]}:dentnote"
         elif dentnotes:
             dentnote_action = f"booklet-dentnotes:{course_key}"
+        fast_reviews = self._course_dentnote_entries(catalog, course_key, "fast_review")
+        fast_review_action = ""
+        if len(fast_reviews) == 1:
+            fast_review_action = f"booklet-resource:{course_key}:{fast_reviews[0][1]}:fast_review"
+        elif fast_reviews:
+            fast_review_action = f"booklet-fastreviews:{course_key}"
         return booklet_sessions_screen(
             catalog,
             course_key,
             ai_published_sessions=set(context["published"]),
             ai_owned_sessions=set(context["owned"]),
             dentnote_action=dentnote_action,
+            fast_review_action=fast_review_action,
             regular_booklet_count=regular_count,
-            highlight_study_packs=(
-                course_key == ENDO_COURSE_KEY
-                and set(ENDO_SESSIONS).issubset(set(context["eligible"]))
-            ),
         )
 
     def _ai_bulk_selection_view(
@@ -573,7 +688,7 @@ class BookletAppWorkflows:
         context = self._ai_bulk_context(user_id, catalog, course_key)
         if context["course"] is None:
             return Screen(
-                frame_error("این درس در طرح درس مرجع پیدا نشد."),
+                frame_error("این درس در طرح درس پیدا نشد."),
                 keyboard([button("↩️ فهرست درس‌ها", action="notes")]),
             )
         eligible = set(context["eligible"])
@@ -614,7 +729,7 @@ class BookletAppWorkflows:
         account = dict(context["account"] or {})
         if course is None:
             return Screen(
-                frame_error("این درس در طرح درس مرجع پیدا نشد."),
+                frame_error("این درس در طرح درس پیدا نشد."),
                 keyboard([button("↩️ فهرست درس‌ها", action="notes")]),
             )
         if identity is None:
@@ -690,22 +805,19 @@ class BookletAppWorkflows:
             return Screen(
                 frame_error(str(error)),
                 keyboard(
-                    [button("↻ بازبینی انتخاب", action=f"ai-pick:{course_key}")],
+                    [button("☑️ تغییر انتخاب", action=f"ai-pick:{course_key}")],
                     [button("↩️ جلسات درس", action=f"booklet-course:{course_key}")],
                 ),
             )
-        except (TypeError, ValueError) as error:
+        except (TypeError, ValueError):
+            logging.exception("booklet checkout could not be created")
             return Screen(
-                frame_error(str(error)),
+                frame_error(CHECKOUT_FAILED_TEXT),
                 keyboard([button("↩️ جلسات درس", action=f"booklet-course:{course_key}")]),
             )
 
         self.state.clear_dialog(user_id)
-        return payment_created_screen(
-            result,
-            platform=self.platform,
-            return_to_bot_enabled=self.payment_return_v1_enabled,
-        )
+        return self._payment_ready_screen(user_id, result)
 
     def _study_bundle_selection_screen(self, user_id: int, catalog: dict) -> Screen:
         context = self._ai_bulk_context(user_id, catalog, ENDO_COURSE_KEY)
@@ -749,9 +861,8 @@ class BookletAppWorkflows:
         rows.append([button("↩️ مبانی اندو ۲", action=f"booklet-course:{ENDO_COURSE_KEY}")])
         return Screen(
             "<b><u>🎁 بسته‌های ویژهٔ امتحانات</u></b>\n\n"
-            "<blockquote>🦷 کوییز پنجم مبانی اندو ۲ · یکشنبه ۱۰ آبان\n"
-            "🔬 امتحان پاتولوژی عملی ۱ · سه‌شنبه ۱۲ آبان</blockquote>\n\n"
-            "<b>بستهٔ اندو: ۷۰٬۰۰۰ تومان</b>\n"
+            + _upcoming_exam_lines(datetime.now(tehran_timezone()).date())
+            + "<b>بستهٔ اندو: ۷۰٬۰۰۰ تومان</b>\n"
             "دو جزوه به‌جای ۷۸٬۰۰۰ تومان.\n\n"
             + ("<b>بستهٔ کامل: ۹۰٬۰۰۰ تومان</b>\n"
                "دو جزوهٔ اندو و دنت‌نوت به‌جای ۱۱۷٬۰۰۰ تومان.\n\n"
@@ -870,10 +981,7 @@ class BookletAppWorkflows:
             # checkout unless the canonical site returned the exact campaign sum.
             return Screen(frame_error("مبلغ محاسبه‌شده درگاه با قیمت بسته مطابقت ندارد."),
                           keyboard([button("🏠 خانه", action="home")]))
-        return payment_created_screen(
-            result, platform=self.platform,
-            return_to_bot_enabled=self.payment_return_v1_enabled,
-        )
+        return self._payment_ready_screen(user_id, result)
 
     def _booklet_screen_for_action(self, name: str, user_id: int, catalog: dict) -> Screen:
         if name == "study-packs":
@@ -888,6 +996,10 @@ class BookletAppWorkflows:
             course_key = name.removeprefix("booklet-dentnotes:")
             return self._course_dentnotes_screen(user_id, catalog, course_key)
 
+        if name.startswith("booklet-fastreviews:"):
+            course_key = name.removeprefix("booklet-fastreviews:")
+            return self._course_dentnotes_screen(user_id, catalog, course_key, "fast_review")
+
         if name.startswith("booklet-bulk:"):
             course_key = name.removeprefix("booklet-bulk:")
             return self._send_regular_booklets_bulk(user_id, catalog, course_key)
@@ -896,10 +1008,10 @@ class BookletAppWorkflows:
             course_key = name.removeprefix("booklet-course:")
             if course_by_key(catalog, course_key) is None:
                 return Screen(
-                    frame_error("این درس دیگر در طرح درس مرجع وجود ندارد."),
+                    frame_error("این درس دیگر در طرح درس وجود ندارد."),
                     keyboard(
                         [button("↩️ فهرست درس‌ها", action="notes")],
-                        [button("🏠 منوی اصلی", action="home")],
+                        [button("🏠 خانه", action="home")],
                     ),
                 )
             dialog = self.state.dialog(user_id)
@@ -912,14 +1024,12 @@ class BookletAppWorkflows:
             context = self._ai_bulk_context(user_id, catalog, course_key, refresh_account=True)
             if context["course"] is None:
                 return Screen(
-                    frame_error("این درس در طرح درس مرجع پیدا نشد."),
+                    frame_error("این درس در طرح درس پیدا نشد."),
                     keyboard([button("↩️ فهرست درس‌ها", action="notes")]),
                 )
-            return self._ai_bulk_checkout_screen(
-                user_id,
-                catalog,
-                course_key,
-                set(context["eligible"]),
+            # The price is shown before an order is made, with one button to pay it.
+            return self._start_ai_bulk_selection(
+                user_id, catalog, course_key, selected=set(context["eligible"])
             )
 
         if name.startswith("ai-pick:"):
@@ -1012,7 +1122,7 @@ class BookletAppWorkflows:
             course = course_by_key(catalog, course_key)
             if course is None or session_by_number(course, session_no) is None:
                 return Screen(
-                    frame_error("این جلسه در طرح درس مرجع پیدا نشد."),
+                    frame_error("این جلسه در طرح درس پیدا نشد."),
                     keyboard([button("↩️ فهرست درس‌ها", action="notes")]),
                 )
             return self._booklet_resources_screen(catalog, course_key, session_no)
@@ -1048,7 +1158,7 @@ class BookletAppWorkflows:
         session = session_by_number(course or {}, session_no) if course is not None else None
         if course is None or session is None:
             return Screen(
-                frame_error("این جلسه در طرح درس مرجع پیدا نشد."),
+                frame_error("این جلسه در طرح درس پیدا نشد."),
                 keyboard([button("↩️ فهرست درس‌ها", action="notes")]),
             )
 
@@ -1068,7 +1178,13 @@ class BookletAppWorkflows:
                 base_screen.keyboard,
             )
 
-        account = self.site_api.account(user_id)
+        offline: SiteApiError | None = None
+        try:
+            account = self._account_snapshot(user_id, refresh=True)
+        except SiteApiError as error:
+            # Already bought: deliver it. A new purchase stops below.
+            offline = error
+            account = self._account_snapshot(user_id)
         identity = subscription_identity_from_account(account)
         if identity is None:
             return self._unlinked_access_screen(user_id, account)
@@ -1085,6 +1201,8 @@ class BookletAppWorkflows:
                 catalog,
             )
 
+        if offline is not None:
+            raise offline
         offer_ref = ai_booklet_offer_ref(term, course_code, session_no)
         request_id = ai_booklet_request_id(
             platform=self.platform,
@@ -1124,11 +1242,7 @@ class BookletAppWorkflows:
             fulfillment={"text": "پس از تأیید درگاه، جزوه هوش مصنوعی همین جلسه در ربات فعال می‌شود."},
         )
         self.state.bind_ai_booklet_order(request_id, str(result.get("orderToken") or ""))
-        return payment_created_screen(
-            result,
-            platform=self.platform,
-            return_to_bot_enabled=self.payment_return_v1_enabled,
-        )
+        return self._payment_ready_screen(user_id, result)
 
     def _booklet_resource_screen(self, name: str, user_id: int, catalog: dict) -> Screen:
         parts = name.split(":")
@@ -1145,13 +1259,13 @@ class BookletAppWorkflows:
         session = session_by_number(course or {}, session_no) if course is not None else None
         if course is None or session is None:
             return Screen(
-                frame_error("این جلسه در طرح درس مرجع پیدا نشد."),
+                frame_error("این جلسه در طرح درس پیدا نشد."),
                 keyboard([button("↩️ فهرست درس‌ها", action="notes")]),
             )
 
-        if content_kind in {"dentnote", "flashcard"}:
+        if content_kind in {"dentnote", "flashcard", "fast_review"}:
             # A catalog entry never grants the ordinary subscription-accessible
-            # path. Paid files use the existing canonical checkout + watermark.
+            # path. Paid files use the existing canonical checkout.
             base_screen = self._booklet_resources_screen(catalog, course_key, session_no)
             label = RESOURCE_LABELS[content_kind]
             sources = self.state.protected_media_for_tag(
@@ -1160,7 +1274,7 @@ class BookletAppWorkflows:
                 session_no=session_no,
                 content_kind=content_kind,
             )
-            account = self.site_api.account(user_id) if self.site_api is not None else {}
+            account = self._account_snapshot(user_id) if self.site_api is not None else {}
             identity = identity_from_account(account)
             linked: dict[str, tuple[dict, dict]] = {}
             for source in sources:
@@ -1185,15 +1299,15 @@ class BookletAppWorkflows:
                             action=f"payment-confirm:{ref}", style="primary")]
                     for ref, (offer, _asset) in linked.items()
                 ]
-                rows.append([button("↩️ تولیدات جلسه", action=f"booklet-session:{course_key}:{session_no}")])
+                rows.append([button("↩️ محتوای جلسه", action=f"booklet-session:{course_key}:{session_no}")])
                 return Screen(
                     f"<b>{label}</b>\n\n"
-                    "برای خرید یا دریافت هر فایل، محصول مربوط را انتخاب کنید.",
+                    "فایلی را که می‌خواهی انتخاب کن.",
                     keyboard(*rows),
                 )
             return Screen(
                 f"<b>{label}</b>\n\n"
-                + ("این فایل منتشر شده، اما محصول قابل خریدِ آن هنوز فعال نشده است."
+                + ("این فایل آماده است، ولی فروشش هنوز شروع نشده."
                    if sources else "برای این جلسه هنوز چنین فایلی منتشر نشده است."),
                 base_screen.keyboard,
             )
@@ -1216,7 +1330,7 @@ class BookletAppWorkflows:
                     frame_error("بررسی دسترسی جزوه هوش مصنوعی فعلاً در دسترس نیست."),
                     base_screen.keyboard,
                 )
-            account = self.site_api.account(user_id)
+            account = self._account_snapshot(user_id)
             identity = subscription_identity_from_account(account)
             if identity is None:
                 return self._unlinked_access_screen(user_id, account)
@@ -1236,9 +1350,9 @@ class BookletAppWorkflows:
             content_kind=content_kind,
         )
         if not sources:
-            message_text = "برای این جلسه و این نوع محتوا هنوز فایل معتبری ثبت نشده است."
+            message_text = "این فایل هنوز برای این جلسه منتشر نشده است."
         elif self.media_dispatcher is None:
-            message_text = "صف ارسال امن فعلاً در دسترس نیست."
+            message_text = "ارسال فایل فعلاً ممکن نیست؛ چند دقیقه بعد دوباره امتحان کن."
         else:
             statuses = [self.media_dispatcher.enqueue(user_id, int(source["id"])) for source in sources]
             message_text = self._booklet_enqueue_message(statuses)
@@ -1246,19 +1360,21 @@ class BookletAppWorkflows:
 
     @staticmethod
     def _booklet_enqueue_message(statuses: list[str]) -> str:
+        if statuses and all(status == "unavailable" for status in statuses):
+            return "⚠️ ارتباط با سایت قطع است و دسترسی‌ات بررسی نشد؛ چند دقیقه بعد دوباره بزن."
         if all(status == "full" for status in statuses):
             return "صف ارسال پر است؛ کمی بعد دوباره تلاش کن."
         if all(status in {"rate-limited", "cooldown"} for status in statuses):
             return "⏳ درخواست‌ها خیلی سریع تکرار شدند؛ کمی بعد دوباره امتحان کن."
         if all(status in {"denied", "missing"} for status in statuses):
-            return "⚠️ مجوز یا فایل معتبر پیدا نشد؛ از فهرست جزوات دوباره وارد شو."
+            return "⚠️ این فایل برای حسابت باز نیست؛ وضعیت اشتراک یا خریدت را ببین."
         if all(status == "duplicate" for status in statuses):
             return "همین فایل هم‌اکنون در صف ارسال توست."
         queued = sum(status == "queued" for status in statuses)
         if queued:
             return (
-                f"✅ {to_persian_digits(queued)} فایل در صف امن قرار گرفت و "
-                "پس از بررسی دوبارهٔ مجوز ارسال می‌شود."
+                f"✅ {to_persian_digits(queued)} فایل در صف ارسال است و "
+                "تا چند لحظهٔ دیگر می‌رسد."
             )
         if any(status == "duplicate" for status in statuses):
             return "همین فایل هم‌اکنون در صف ارسال توست."

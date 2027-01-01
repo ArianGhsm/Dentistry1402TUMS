@@ -59,13 +59,36 @@ class PersianBillingPeriod:
 
 
 def parse_jalali_date(value: object) -> tuple[int, int, int]:
-    raw = str(value or "").strip()
-    match = re.fullmatch(r"(1[34][0-9]{2})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])", raw)
+    raw = str(value or "").strip().translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"))
+    # Typed dates arrive as ۱۴۰۵/۸/۳۰ as often as 1405-08-30.
+    match = re.fullmatch(r"(1[34][0-9]{2})[-/.](0?[1-9]|1[0-2])[-/.](0?[1-9]|[12][0-9]|3[01])", raw)
     if not match:
         raise ValueError("Invalid Jalali date")
     result = tuple(int(part) for part in match.groups())
     jalali_to_gregorian(*result)
     return result
+
+
+def owner_moment_iso(value: object, *, end_of_day: bool = False) -> str:
+    """«۱۴۰۵/۱۰/۲۰» or «۱۴۰۵/۱۰/۲۰ ۱۸:۳۰» in Tehran time as ISO; other text is returned as typed."""
+    raw = " ".join(str(value or "").split()).translate(
+        str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+    )
+    day, _space, clock = raw.partition(" ")
+    try:
+        year, month, date_number = parse_jalali_date(day)
+    except ValueError:
+        return str(value or "").strip()
+    if clock:
+        match = re.fullmatch(r"([01]?[0-9]|2[0-3]):([0-5][0-9])", clock)
+        if not match:
+            raise ValueError("Invalid time")
+        moment = time(int(match.group(1)), int(match.group(2)))
+    else:
+        moment = time(23, 59) if end_of_day else time.min
+    return datetime.combine(
+        jalali_to_gregorian(year, month, date_number), moment, tzinfo=tehran_timezone()
+    ).isoformat()
 
 
 def jalali_midnight_utc(year: int, month: int, day: int) -> datetime:
@@ -145,3 +168,13 @@ def utc_iso(value: datetime) -> str:
 def access_expiry_is_valid(value: object, now: datetime) -> bool:
     parsed = parse_iso(value)
     return parsed is None or parsed > now.astimezone(timezone.utc)
+
+
+def billing_period_label(key: object) -> str:
+    """«دی ۱۴۰۵» for people; the raw key (term7-1405-10) never leaves the code."""
+    from .persian_datetime import to_persian_digits
+
+    try:
+        return to_persian_digits(billing_period_from_key(str(key or "")).month_label)
+    except ValueError:
+        return "این ماه"

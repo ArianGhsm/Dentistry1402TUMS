@@ -492,7 +492,7 @@ class CommerceCartTests(unittest.TestCase):
         app = CartHarness(self.state, PendingSite("pending"))
         blocked = app._cart_mutation_blocker(20, self.identity.subject_key)
         self.assertIsNotNone(blocked)
-        self.assertIn("پرداخت برای این سبد در جریان است", str(blocked.text))
+        self.assertIn("پرداخت این سبد هنوز باز است", str(blocked.text))
         app.site_api.status = "failed"
         self.assertIsNone(app._cart_mutation_blocker(20, self.identity.subject_key))
 

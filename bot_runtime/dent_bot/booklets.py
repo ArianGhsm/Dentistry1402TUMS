@@ -21,9 +21,12 @@ RESOURCE_LABELS = {
     "reference": "📘 رفرنس",
     "dentnote": "📕 دنت‌نوت",
     "flashcard": "🃏 فلش‌کارت",
+    "fast_review": "⚡ مرور سریع",
     AI_BOOKLET_CONTENT_KIND: "🤖 جزوه هوش مصنوعی",
 }
 AI_BULK_PAGE_SIZE = 8
+# Products sold per course (واحد); their captions carry no session number.
+COURSE_LEVEL_KINDS = frozenset({"dentnote", "fast_review"})
 
 _ORDINALS = {
     1: "اول", 2: "دوم", 3: "سوم", 4: "چهارم", 5: "پنجم", 6: "ششم", 7: "هفتم",
@@ -49,9 +52,15 @@ def _normalized(value: str) -> str:
     )
 
 
-_ORDINAL_LOOKUP = {_normalized(word): number for number, word in _ORDINALS.items()}
+def _ordinal_key(value: str) -> str:
+    # Compound ordinals are written "بیست و سوم", "بیست‌وسوم" or "بیست وسوم".
+    return re.sub(r"\s*و\s*", " و ", _normalized(value)).strip()
+
+
+_ORDINAL_LOOKUP = {_ordinal_key(word): number for number, word in _ORDINALS.items()}
 _ORDINAL_PATTERN = "|".join(
-    re.escape(value) for value in sorted(_ORDINAL_LOOKUP, key=len, reverse=True)
+    r"\s*و\s*".join(re.escape(part) for part in value.split(" و "))
+    for value in sorted(_ORDINAL_LOOKUP, key=len, reverse=True)
 )
 _DIGIT_TRANSLATION = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
 
@@ -68,7 +77,8 @@ def parse_session_numbers(caption: str) -> tuple[int, ...]:
     match = re.search(
         rf"(?:^|\s)جلس(?:ه|ات)\s+"
         rf"(?P<values>{part_pattern}(?:\s*(?:،|,|و)\s*{part_pattern})*)"
-        rf"(?=\s|$|[-–—:])",
+        # A Persian or Latin comma may follow the session ("جلسه هشتم، بخش دوم").
+        rf"(?=\s|$|[-–—:،,؛;(])",
         normalized,
     )
     if not match or re.match(r"\s+تا(?:\s|$)", normalized[match.end():]):
@@ -82,8 +92,8 @@ def parse_session_numbers(caption: str) -> tuple[int, ...]:
     ):
         first = part.group("first")
         last = part.group("last") or first
-        lower = int(first) if first.isdigit() else _ORDINAL_LOOKUP.get(first, 0)
-        upper = int(last) if last.isdigit() else _ORDINAL_LOOKUP.get(last, 0)
+        lower = int(first) if first.isdigit() else _ORDINAL_LOOKUP.get(_ordinal_key(first), 0)
+        upper = int(last) if last.isdigit() else _ORDINAL_LOOKUP.get(_ordinal_key(last), 0)
         if not 1 <= lower <= upper <= 40:
             return ()
         for number in range(lower, upper + 1):
@@ -148,6 +158,9 @@ def _content_kinds(caption: str) -> tuple[str, ...]:
         return ("dentnote",)
     if tags & {"فلشکارت", "flashcard", "flashcards"}:
         return ("flashcard",)
+    # Fast Reviews cover a range of sessions and are sold separately, like Dent Notes.
+    if tags & {"مرورسریع", "fastreview"}:
+        return ("fast_review",)
     # AI booklets are marker-only. A human-readable mention without the
     # explicit source hashtag must never fall through into ordinary booklets.
     if re.search(r"(?<!\w)جزوه\s+هوش\s+مصنوعی(?!\w)", normalized):
@@ -210,6 +223,17 @@ class ParsedSource:
 
 def parse_source_caption(caption: str, catalog: dict) -> ParsedSource | None:
     tags = _hashtags(caption)
+    # This catalog is the current 1402 cohort's syllabus. An explicitly
+    # foreign cohort's session number is not comparable even if term and
+    # course tags match (e.g. ENT session four for the 1399 cohort).
+    entry_years = {
+        int(value) for value in re.findall(
+            r"(?<!\w)ورودی[\s_]*([0-9]{4})(?![0-9])",
+            _normalized(caption).translate(_DIGIT_TRANSLATION),
+        )
+    }
+    if entry_years - {1402}:
+        return None
     courses = catalog_courses(catalog)
     tag_matches = [
         item
@@ -244,6 +268,17 @@ def parse_source_caption(caption: str, catalog: dict) -> ParsedSource | None:
             break
     session_nos = parse_session_numbers(caption)
     kinds = _content_kinds(caption)
+    if not session_nos and course is not None and kinds and set(kinds) <= COURSE_LEVEL_KINDS:
+        # Dent Notes and Fast Reviews belong to the whole course (واحد), not to
+        # a session. Index them against the course's first session as an anchor;
+        # the course menu lists them once per product.
+        anchors = sorted(
+            int(item.get("sessionNumber") or 0)
+            for item in course.get("sessions", [])
+            if isinstance(item, dict) and 1 <= int(item.get("sessionNumber") or 0) <= 40
+        )
+        if anchors:
+            session_nos = (anchors[0],)
     course_term = int(course.get("term") or 0) if course else 0
     if (
         course is None
@@ -291,7 +326,7 @@ def source_records_from_channel_post(
     if not media_type:
         return []
     method = {"document": "sendDocument", "audio": "sendAudio", "voice": "sendVoice"}[media_type]
-    if any(kind in kinds for kind in (AI_BOOKLET_CONTENT_KIND, "dentnote", "flashcard")):
+    if any(kind in kinds for kind in (AI_BOOKLET_CONTENT_KIND, "dentnote", "flashcard", "fast_review")):
         is_pdf = (
             media_type == "document"
             and (
@@ -337,27 +372,30 @@ def courses_screen(
         for course in courses
         if course.get("sessions")
     )
-    rows.append([button("🏠 منوی اصلی", action="home")])
+    if not rows:
+        rows.append([button("🔄 تلاش دوباره", action="notes", style="primary")])
+    rows.append([button("🏠 خانه", action="home")])
     if courses:
         body = (
-            f"طرح درس <b>{to_persian_digits(len(courses))}</b> واحد از منبع مشترک برنامهٔ آموزشی خوانده شده است.\n"
-            "<blockquote>درس را انتخاب کن؛ فهرست جلسات دقیقاً از همان طرح درسی نمایش داده می‌شود که برنامهٔ روزانه و امور کلاس استفاده می‌کنند.</blockquote>"
+            "درس موردنظرت را انتخاب کن."
         )
     else:
         body = (
-            "در حال حاضر طرح درس قابل استفاده‌ای از منبع آموزشی دریافت نشد.\n"
-            "<blockquote>جلسه‌ای حدس زده یا به‌صورت محلی ساخته نمی‌شود.</blockquote>"
+            "فهرست درس‌ها الان دریافت نشد؛ چند دقیقه بعد دوباره امتحان کن."
         )
-    featured_context = (
-        "<b>📌 دسترسی سریع به فایل‌های امتحانی</b>\n"
-        "<blockquote>این گزینه‌ها از فهرست جزوات دوباره قابل دسترسی‌اند؛ "
-        "اگر از پیام اعلان خارج شدی، از همین مسیر برگرد.</blockquote>\n\n"
-        if featured_actions else ""
-    )
     return Screen(
-        "<b><u>📚 آرشیو امن جزوات</u></b>\n\n" + featured_context + body,
+        "<b><u>📚 جزوات</u></b>\n\n" + body,
         keyboard(*rows),
     )
+
+
+def _bulk_button_label(count: int) -> str:
+    subtotal = count * AI_BOOKLET_PRICE_RIALS
+    total = subtotal - subtotal * ai_bulk_discount_percent(count) // 100
+    price = to_persian_digits(format_rials(total))
+    if count == 1:
+        return f"🤖 خرید جزوهٔ هوش مصنوعی · {price}"
+    return f"🤖 خرید هر {to_persian_digits(count)} جزوهٔ هوش مصنوعی · {price}"
 
 
 def sessions_screen(
@@ -367,14 +405,14 @@ def sessions_screen(
     ai_published_sessions: set[int] | None = None,
     ai_owned_sessions: set[int] | None = None,
     dentnote_action: str = "",
+    fast_review_action: str = "",
     regular_booklet_count: int = 0,
-    highlight_study_packs: bool = False,
 ) -> Screen:
     course = course_by_key(catalog, course_key)
     if course is None:
         return Screen(
-            "<b>⚠️ درس پیدا نشد</b>\n\nاین درس دیگر در طرح درس مرجع وجود ندارد.",
-            keyboard([button("↩️ فهرست درس‌ها", action="notes")], [button("🏠 منوی اصلی", action="home")]),
+            "<b>⚠️ درس پیدا نشد</b>\n\nاین درس دیگر در طرح درس وجود ندارد.",
+            keyboard([button("↩️ فهرست درس‌ها", action="notes")], [button("🏠 خانه", action="home")]),
         )
     sessions = [
         dict(item)
@@ -400,6 +438,10 @@ def sessions_screen(
         rows.append([
             button("📕 دنت‌نوت | خرید و دریافت", action=dentnote_action, style="success")
         ])
+    if fast_review_action:
+        rows.append([
+            button("⚡ مرور سریع | خرید و دریافت", action=fast_review_action, style="success")
+        ])
     if regular_booklet_count > 0:
         rows.append([
             button(
@@ -408,14 +450,10 @@ def sessions_screen(
                 style="primary",
             )
         ])
-    if highlight_study_packs:
-        rows.append([
-            button("🎁 بسته‌های ویژهٔ کوییز و امتحان", action="study-packs", style="success")
-        ])
     if purchasable:
         rows.append([
             button(
-                f"🤖 خرید همه جزوه‌های منتشرشده · {to_persian_digits(len(purchasable))}",
+                _bulk_button_label(len(purchasable)),
                 action=f"ai-all:{course_key}",
                 style="success",
             )
@@ -423,7 +461,7 @@ def sessions_screen(
         if len(purchasable) > 1:
             rows.append([
                 button(
-                    "☑️ انتخاب چند جلسه برای خرید",
+                    "☑️ انتخاب جلسه‌ها برای خرید",
                     action=f"ai-pick:{course_key}",
                     style="primary",
                 )
@@ -438,35 +476,28 @@ def sessions_screen(
     ])
     rows.extend((
         [button("↩️ فهرست درس‌ها", action="notes")],
-        [button("🏠 منوی اصلی", action="home")],
+        [button("🏠 خانه", action="home")],
     ))
 
     body_lines = [f"<b>{html.escape(str(course.get('courseTitle') or 'درس'))}</b>"]
     if sessions:
         body_lines.append(
-            f"<blockquote>تعداد جلسات: <b>{to_persian_digits(len(sessions))}</b> · "
-            "منبع: طرح درس مشترک امور کلاس</blockquote>"
+            f"{to_persian_digits(len(sessions))} جلسه · جلسه را انتخاب کن تا فایل‌هایش را ببینی."
         )
     else:
         body_lines.append(
-            "<blockquote>برای این واحد هنوز جلسهٔ شماره‌دار قابل استفاده‌ای در طرح درس مرجع ثبت نشده است.</blockquote>"
+            "برای این درس هنوز جلسه‌ای ثبت نشده است."
         )
     if published:
         if purchasable:
+            bought = len(published & owned)
             body_lines.append(
-                f"<blockquote>🤖 جزوه هوش مصنوعی منتشرشده و قابل خرید: "
-                f"<b>{to_persian_digits(len(purchasable))}</b> جلسه"
-                + (f" · خریداری‌شده: <b>{to_persian_digits(len(published & owned))}</b>" if published & owned else "")
-                + "</blockquote>"
+                f"\n🤖 جزوهٔ هوش مصنوعی: <b>{to_persian_digits(len(purchasable))}</b> جلسه برای خرید"
+                + (f" · <b>{to_persian_digits(bought)}</b> جلسه را داری" if bought else "")
             )
+            body_lines.append("🎁 خرید باهم: از ۱۱ جزوه <b>۲۰٪</b> و از ۱۶ جزوه <b>۳۰٪</b> تخفیف")
         else:
-            body_lines.append(
-                "<blockquote>✅ همهٔ جزوه‌های هوش مصنوعی منتشرشدهٔ این درس قبلاً برای حساب شما فعال شده‌اند.</blockquote>"
-            )
-        body_lines.append(
-            "<blockquote>🎁 خرید هم‌زمان ۱۱ تا ۱۵ جزوه: <b>۲۰٪</b> تخفیف · "
-            "از ۱۶ جزوه به بالا: <b>۳۰٪</b> تخفیف خودکار</blockquote>"
-        )
+            body_lines.append("\n✅ همهٔ جزوه‌های هوش مصنوعی منتشرشدهٔ این درس را داری.")
     return Screen(
         "<b><u>📚 جلسات درس</u></b>\n\n" + "\n".join(body_lines),
         keyboard(*rows),
@@ -484,8 +515,8 @@ def resources_screen(
     session = session_by_number(course or {}, session_no) if course is not None else None
     if course is None or session is None:
         return Screen(
-            "<b>⚠️ جلسه پیدا نشد</b>\n\nاین جلسه دیگر در طرح درس مرجع وجود ندارد.",
-            keyboard([button("↩️ فهرست درس‌ها", action="notes")], [button("🏠 منوی اصلی", action="home")]),
+            "<b>⚠️ جلسه پیدا نشد</b>\n\nاین جلسه دیگر در طرح درس وجود ندارد.",
+            keyboard([button("↩️ فهرست درس‌ها", action="notes")], [button("🏠 خانه", action="home")]),
         )
 
     instructor = " ".join(str(session.get("instructor") or "").split())
@@ -541,7 +572,6 @@ def resources_screen(
             f"<td>{html.escape(status)}</td></tr>"
         )
     rich.append("</table>")
-    rich.append("<footer>وضعیت از آرشیو زندهٔ همان جلسه خوانده می‌شود.</footer>")
 
     rows: list[list[dict]] = []
     first_row = [
@@ -571,8 +601,8 @@ def resources_screen(
             button(RESOURCE_LABELS["flashcard"], action=f"booklet-resource:{course_key}:{session_no}:flashcard")
         ])
     rows.extend((
-        [button("↩️ جلسات", action=f"booklet-course:{course_key}")],
-        [button("🏠 منوی اصلی", action="home")],
+        [button("↩️ جلسات درس", action=f"booklet-course:{course_key}")],
+        [button("🏠 خانه", action="home")],
     ))
     return Screen(native_rich_text("\n".join(fallback), "".join(rich)), keyboard(*rows))
 
@@ -607,10 +637,10 @@ def ai_booklet_bulk_selection_screen(
         return Screen(
             "<b><u>🤖 خرید گروهی جزوات هوش مصنوعی</u></b>\n\n"
             f"<b>{html.escape(str(course.get('courseTitle') or 'درس'))}</b>\n\n"
-            "<blockquote>جزوه هوش مصنوعی منتشرشده و قابل خریدی برای این درس باقی نمانده است.</blockquote>",
+            "همهٔ جزوه‌های هوش مصنوعی منتشرشدهٔ این درس را داری.",
             keyboard(
                 [button("↩️ جلسات درس", action=f"booklet-course:{course_key}")],
-                [button("🏠 منوی اصلی", action="home")],
+                [button("🏠 خانه", action="home")],
             ),
         )
 
@@ -630,12 +660,12 @@ def ai_booklet_bulk_selection_screen(
         "<b><u>🤖 خرید گروهی جزوات هوش مصنوعی</u></b>",
         "",
         f"<b>{html.escape(str(course.get('courseTitle') or 'درس'))}</b>",
-        f"<blockquote>منتشرشده و قابل خرید: <b>{to_persian_digits(len(eligible))}</b> جلسه · "
+        f"<blockquote>قابل خرید: <b>{to_persian_digits(len(eligible))}</b> جلسه · "
         f"انتخاب‌شده: <b>{to_persian_digits(count)}</b></blockquote>",
     ]
     if count:
-        lines.append(f"جمع: <code>{html.escape(format_rials(subtotal))}</code>")
         if percent:
+            lines.append(f"جمع: <code>{html.escape(format_rials(subtotal))}</code>")
             lines.append(
                 f"تخفیف خودکار {to_persian_digits(percent)}٪: "
                 f"<code>{html.escape(format_rials(discount))}</code>"
@@ -694,7 +724,7 @@ def ai_booklet_bulk_selection_screen(
         ])
     rows.extend((
         [button("↩️ جلسات درس", action=f"booklet-course:{course_key}")],
-        [button("🏠 منوی اصلی", action="home")],
+        [button("🏠 خانه", action="home")],
     ))
     return Screen("\n".join(lines), keyboard(*rows))
 
@@ -704,7 +734,7 @@ def ai_booklet_purchase_screen(catalog: dict, course_key: str, session_no: int) 
     session = session_by_number(course or {}, session_no) if course is not None else None
     if course is None or session is None:
         return Screen(
-            "<b>⚠️ جلسه پیدا نشد</b>\n\nاین جلسه دیگر در طرح درس مرجع وجود ندارد.",
+            "<b>⚠️ جلسه پیدا نشد</b>\n\nاین جلسه دیگر در طرح درس وجود ندارد.",
             keyboard([button("↩️ فهرست درس‌ها", action="notes")]),
         )
     course_title = html.escape(str(course.get("courseTitle") or "درس"))
@@ -714,12 +744,10 @@ def ai_booklet_purchase_screen(catalog: dict, course_key: str, session_no: int) 
         "<b><u>🤖 جزوه هوش مصنوعی</u></b>\n\n"
         f"<b>{course_title}</b>\n"
         f"جلسه {to_persian_digits(session_no)} · {session_title}\n\n"
-        f"<blockquote>💳 هزینهٔ این جزوه: <code>{price}</code>\n"
-        "🔐 تحویل: نسخهٔ محافظت‌شده و شخصی‌سازی‌شده</blockquote>\n\n"
-        "این خرید فقط جزوه هوش مصنوعی همین جلسه را فعال می‌کند و از اشتراک "
-        "جزوات و سیستم جزوه‌نویسی مستقل است.\n\n"
-        "<blockquote>🎁 اگر چند جزوه را باهم بخری: از ۱۱ جزوه <b>۲۰٪</b> و "
-        "از ۱۶ جزوه به بالا <b>۳۰٪</b> تخفیف خودکار می‌گیری.</blockquote>",
+        f"💳 قیمت: <b>{price}</b>\n"
+        "بعد از پرداخت، فایل همین‌جا برایت باز می‌شود.\n\n"
+        "<blockquote>این جزوه جزو اشتراک ماهانه نیست.\n"
+        "🎁 خرید باهم: از ۱۱ جزوه <b>۲۰٪</b> و از ۱۶ جزوه <b>۳۰٪</b> تخفیف.</blockquote>",
         keyboard(
             [
                 button(
@@ -734,21 +762,21 @@ def ai_booklet_purchase_screen(catalog: dict, course_key: str, session_no: int) 
             ],
             [
                 button(
-                    "☑️ جلسات دیگر را هم می‌خواهم",
+                    "☑️ انتخاب چند جلسه باهم",
                     action=f"ai-more:{course_key}:{session_no}",
                     style="primary",
                 )
             ],
             [button("↩️ محتوای جلسه", action=f"booklet-session:{course_key}:{session_no}")],
-            [button("🏠 منوی اصلی", action="home")],
+            [button("🏠 خانه", action="home")],
         ),
     )
 
 
 def bale_unavailable_screen() -> Screen:
     return Screen(
-        "<b><u>📚 آرشیو امن جزوات</u></b>\n\n"
-        "منبع فایل‌ها کانال خصوصی تلگرام است و شناسهٔ فایل آن در بله قابل استفاده نیست.\n"
-        "<blockquote>این تفاوت فنی فقط در انتقال فایل است؛ احراز هویت و مجوزها مشترک می‌مانند.</blockquote>",
-        keyboard([button("🏠 منوی اصلی", action="home")]),
+        "<b><u>📚 جزوات</u></b>\n\n"
+        "فایل جزوه‌ها فقط در ربات تلگرام ارسال می‌شود.\n"
+        "با همین حساب وارد ربات تلگرام شو؛ خرید و اشتراکت آنجا هم فعال است.",
+        keyboard([button("🏠 خانه", action="home")]),
     )
