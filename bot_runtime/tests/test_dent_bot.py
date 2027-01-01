@@ -1505,6 +1505,7 @@ class DentBotTests(unittest.TestCase):
         fresh = Connection()
         pool = object.__new__(_HttpsConnectionPool)
         pool.prefix = ""
+        pool.us_relay = False
         pool.connections = queue.LifoQueue(maxsize=1)
         pool.connections.put(stale)
         pool._new = lambda _timeout: fresh

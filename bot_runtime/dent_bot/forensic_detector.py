@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import argparse
 import json
 import math
@@ -12,7 +13,6 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import load_booklet_fingerprint_key
 from .pdf_fingerprint import (
     APPEND_HARDENED_WATERMARK_VERSION,
     CONTENT_TEXT_CHANNEL_VERSION,
@@ -51,6 +51,28 @@ from .pdf_fingerprint import (
     secure_raster_symbol_layout,
 )
 from .state import BotState
+
+
+def load_booklet_fingerprint_key(*, required: bool = True) -> bytes:
+    raw = os.getenv("DENT_BOT_BOOKLET_FINGERPRINT_KEY", "").strip()
+    if not raw:
+        if not required:
+            return b""
+        raise ValueError("Booklet fingerprint key is not configured")
+    decoded = b""
+    if len(raw) == 64:
+        try:
+            decoded = bytes.fromhex(raw)
+        except ValueError:
+            decoded = b""
+    if not decoded:
+        try:
+            decoded = base64.urlsafe_b64decode(raw + "=" * ((4 - len(raw) % 4) % 4))
+        except (ValueError, TypeError):
+            decoded = b""
+    if len(decoded) < 32:
+        raise ValueError("Booklet fingerprint key must contain at least 32 random bytes")
+    return decoded[:32]
 
 
 @dataclass(frozen=True)

@@ -29,12 +29,7 @@ NEEDS_FULL_REPOSITORY = {
     "tests/test_dent_bot.py::DentBotTests::test_payment_offer_migration_unions_both_platform_databases",
 }
 
-KNOWN_FAILURES = {
-    "tests/test_dent_bot.py::DentBotTests::test_https_pool_retries_once_when_stale_socket_fails_during_request":
-        "production latency hot-fix changed connection retry behaviour",
-    "tests/test_final_exam_schedule.py::FinalExamScheduleTests::test_full_screen_and_cohort":
-        "production exam-schedule hot-fix changed the screen heading",
-}
+KNOWN_FAILURES: dict[str, str] = {}
 
 
 def pytest_collection_modifyitems(config, items):
