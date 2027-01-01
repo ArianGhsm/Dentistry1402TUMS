@@ -185,12 +185,22 @@ function shouldBypass(url, request) {
   return DYNAMIC_BYPASS.some((segment) => url.pathname.includes(segment));
 }
 
+// A full device must not lose a page or file that has already arrived.
+async function storeQuietly(cache, key, response) {
+  try {
+    await cache.put(key, response.clone());
+    return true;
+  } catch (_cacheWriteError) {
+    return false;
+  }
+}
+
 async function staleWhileRevalidate(request) {
   const cache = await caches.open(STATIC_CACHE);
   const cached = await cache.match(request);
   const networkPromise = fetch(request).then((response) => {
     if (response && response.ok) {
-      cache.put(request, response.clone());
+      storeQuietly(cache, request, response);
     }
     return response;
   }).catch(() => cached);
@@ -210,7 +220,7 @@ async function currentCanonicalRuntime(request, pathname) {
 
   const response = await fetch(request, { cache: "no-store" });
   if (response && response.ok) {
-    await cache.put(canonicalUrl, response.clone());
+    await storeQuietly(cache, canonicalUrl, response);
   }
   return response;
 }
@@ -229,11 +239,7 @@ async function cacheFirstAsset(request) {
 
   const response = await fetch(request);
   if (cache && response && response.ok) {
-    try {
-      await cache.put(request, response.clone());
-    } catch (_cacheWriteError) {
-      // A full device must not lose a file that has already arrived.
-    }
+    await storeQuietly(cache, request, response);
   }
   return response;
 }
@@ -297,8 +303,9 @@ async function networkFirstPage(request, preloadResponse, event) {
       return cached;
     }
     if (response && response.ok && response.type === "basic") {
-      await cache.put(request, response.clone());
-      await trimPageCache(cache);
+      if (await storeQuietly(cache, request, response)) {
+        await trimPageCache(cache);
+      }
     }
     return response;
   })();
