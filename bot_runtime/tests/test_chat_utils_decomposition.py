@@ -12,7 +12,7 @@ def test_chat_utility_module_is_loaded_before_chat_shell():
     utils_pos = html.index("chat-utils.js?v=20261227-chat1")
     cache_pos = html.index("chat-cache-drafts.js?v=20261227-chat1")
     realtime_pos = html.index("chat-realtime-transport.js?v=20261227-chat1")
-    chat_pos = html.index("chat.js?v=20261227-chat1")
+    chat_pos = html.index('load-parts.js?v=20270101-parts1" data-name="chat"')
     assert utils_pos < cache_pos < realtime_pos < chat_pos
 
 def test_pure_chat_utilities_live_only_in_dedicated_module():

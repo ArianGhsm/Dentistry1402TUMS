@@ -8,7 +8,7 @@ NAMES=['chatStorage', 'chatCacheUserKey', 'chatCacheKey', 'chatDraftKey', 'compa
 
 def test_chat_cache_module_order_and_factory_contract():
     html=HTML.read_text(encoding="utf-8")
-    a=html.index("chat-utils.js?v=20261227-chat1"); b=html.index("chat-cache-drafts.js?v=20261227-chat1"); c=html.index("chat-realtime-transport.js?v=20261227-chat1"); d=html.index("chat.js?v=20261227-chat1")
+    a=html.index("chat-utils.js?v=20261227-chat1"); b=html.index("chat-cache-drafts.js?v=20261227-chat1"); c=html.index("chat-realtime-transport.js?v=20261227-chat1"); d=html.index('load-parts.js?v=20270101-parts1" data-name="chat"')
     assert a < b < c < d
     module=MODULE.read_text(encoding="utf-8")
     assert "window.Dent1402ChatCache" in module and "function create(context)" in module

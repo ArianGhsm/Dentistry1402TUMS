@@ -1,7 +1,18 @@
+/* Fonts are split into Persian and Latin files under 28 KB: larger downloads can stall on
+   the network in front of the server (see AGENTS.md). */
 @font-face {
     font-family: "YekanBakh";
-    src: url("/fonts/YekanBakh-VF.woff2") format("woff2"),
-         url("/fonts/YekanBakh-VF.woff") format("woff");
+    src: url("/fonts/YekanBakh-fa.woff2") format("woff2");
+    unicode-range: U+060C, U+061B, U+061F, U+0621-063A, U+0640-0652, U+0654, U+0660-066C, U+0670, U+067E, U+0686, U+0698, U+06A9, U+06AF, U+06C0, U+06CC, U+06F0-06F9, U+200C-200F;
+    font-weight: 100 900;
+    font-style: normal;
+    font-display: swap;
+}
+
+@font-face {
+    font-family: "YekanBakh";
+    src: url("/fonts/YekanBakh-latin.woff2") format("woff2");
+    unicode-range: U+0020-007E, U+00A0-00FF, U+2010-2026, U+2030, U+2039, U+203A, U+2190-2193, U+2212;
     font-weight: 100 900;
     font-style: normal;
     font-display: swap;
@@ -9,8 +20,17 @@
 
 @font-face {
     font-family: "AbarHigh";
-    src: url("/fonts/AbarHigh-Regular.woff2") format("woff2"),
-         url("/fonts/AbarHigh-Regular.ttf") format("truetype");
+    src: url("/fonts/AbarHigh-Regular-fa.woff2") format("woff2");
+    unicode-range: U+060C, U+061B, U+061F, U+0621-063A, U+0640-0652, U+0654, U+0660-066C, U+0670, U+067E, U+0686, U+0698, U+06A9, U+06AF, U+06C0, U+06CC, U+06F0-06F9, U+200C-200F;
+    font-weight: 400;
+    font-style: normal;
+    font-display: fallback;
+}
+
+@font-face {
+    font-family: "AbarHigh";
+    src: url("/fonts/AbarHigh-Regular-latin.woff2") format("woff2");
+    unicode-range: U+0020-007E, U+00A0-00FF, U+2010-2026, U+2030, U+2039, U+203A, U+2190-2193, U+2212;
     font-weight: 400;
     font-style: normal;
     font-display: fallback;
@@ -18,7 +38,8 @@
 
 @font-face {
     font-family: "SahelFooter";
-    src: url("/fonts/Sahel-Black.ttf") format("truetype");
+    src: url("/fonts/Sahel-Black.woff2") format("woff2"),
+         url("/fonts/Sahel-Black.ttf") format("truetype");
     font-weight: 900;
     font-style: normal;
     font-display: swap;
@@ -26,8 +47,8 @@
 
 @font-face {
     font-family: "AbarHigh";
-    src: url("/fonts/AbarHigh-SemiBold.woff2") format("woff2"),
-         url("/fonts/AbarHigh-SemiBold.ttf") format("truetype");
+    src: url("/fonts/AbarHigh-SemiBold-fa.woff2") format("woff2");
+    unicode-range: U+060C, U+061B, U+061F, U+0621-063A, U+0640-0652, U+0654, U+0660-066C, U+0670, U+067E, U+0686, U+0698, U+06A9, U+06AF, U+06C0, U+06CC, U+06F0-06F9, U+200C-200F;
     font-weight: 600;
     font-style: normal;
     font-display: fallback;
@@ -35,8 +56,17 @@
 
 @font-face {
     font-family: "AbarHigh";
-    src: url("/fonts/AbarHigh-Bold.woff2") format("woff2"),
-         url("/fonts/AbarHigh-Bold.ttf") format("truetype");
+    src: url("/fonts/AbarHigh-SemiBold-latin.woff2") format("woff2");
+    unicode-range: U+0020-007E, U+00A0-00FF, U+2010-2026, U+2030, U+2039, U+203A, U+2190-2193, U+2212;
+    font-weight: 600;
+    font-style: normal;
+    font-display: fallback;
+}
+
+@font-face {
+    font-family: "AbarHigh";
+    src: url("/fonts/AbarHigh-Bold-fa.woff2") format("woff2");
+    unicode-range: U+060C, U+061B, U+061F, U+0621-063A, U+0640-0652, U+0654, U+0660-066C, U+0670, U+067E, U+0686, U+0698, U+06A9, U+06AF, U+06C0, U+06CC, U+06F0-06F9, U+200C-200F;
     font-weight: 700;
     font-style: normal;
     font-display: fallback;
@@ -44,8 +74,17 @@
 
 @font-face {
     font-family: "AbarHigh";
-    src: url("/fonts/AbarHigh-ExtraBold.woff2") format("woff2"),
-         url("/fonts/AbarHigh-ExtraBold.ttf") format("truetype");
+    src: url("/fonts/AbarHigh-Bold-latin.woff2") format("woff2");
+    unicode-range: U+0020-007E, U+00A0-00FF, U+2010-2026, U+2030, U+2039, U+203A, U+2190-2193, U+2212;
+    font-weight: 700;
+    font-style: normal;
+    font-display: fallback;
+}
+
+@font-face {
+    font-family: "AbarHigh";
+    src: url("/fonts/AbarHigh-ExtraBold-fa.woff2") format("woff2");
+    unicode-range: U+060C, U+061B, U+061F, U+0621-063A, U+0640-0652, U+0654, U+0660-066C, U+0670, U+067E, U+0686, U+0698, U+06A9, U+06AF, U+06C0, U+06CC, U+06F0-06F9, U+200C-200F;
     font-weight: 800;
     font-style: normal;
     font-display: fallback;
@@ -53,8 +92,26 @@
 
 @font-face {
     font-family: "AbarHigh";
-    src: url("/fonts/AbarHigh-Black.woff2") format("woff2"),
-         url("/fonts/AbarHigh-Black.ttf") format("truetype");
+    src: url("/fonts/AbarHigh-ExtraBold-latin.woff2") format("woff2");
+    unicode-range: U+0020-007E, U+00A0-00FF, U+2010-2026, U+2030, U+2039, U+203A, U+2190-2193, U+2212;
+    font-weight: 800;
+    font-style: normal;
+    font-display: fallback;
+}
+
+@font-face {
+    font-family: "AbarHigh";
+    src: url("/fonts/AbarHigh-Black-fa.woff2") format("woff2");
+    unicode-range: U+060C, U+061B, U+061F, U+0621-063A, U+0640-0652, U+0654, U+0660-066C, U+0670, U+067E, U+0686, U+0698, U+06A9, U+06AF, U+06C0, U+06CC, U+06F0-06F9, U+200C-200F;
+    font-weight: 900;
+    font-style: normal;
+    font-display: fallback;
+}
+
+@font-face {
+    font-family: "AbarHigh";
+    src: url("/fonts/AbarHigh-Black-latin.woff2") format("woff2");
+    unicode-range: U+0020-007E, U+00A0-00FF, U+2010-2026, U+2030, U+2039, U+203A, U+2190-2193, U+2212;
     font-weight: 900;
     font-style: normal;
     font-display: fallback;
