@@ -11,6 +11,7 @@
     var QUIZ_RUNTIME_WHOLE_TIMEOUT_MS = 10000;
     var QUIZ_RUNTIME_PIECE_TIMEOUT_MS = 12000;
     var QUIZ_RUNTIME_PIECE_BYTES = 12288;
+    var EXAM_ANSWER_TIMEOUT_MS = 15000;
     if (!appRoot || !courseSlug || !examSlug) {
         return;
     }
@@ -44,22 +45,20 @@
         });
     }
 
-    function parseJson(response) {
-        return response.text().then(function (text) {
-            var payload = null;
-            if (text) {
-                try {
-                    payload = JSON.parse(text);
-                } catch (_error) {
-                    payload = null;
-                }
+    function parseJson(text, status) {
+        var payload = null;
+        if (text) {
+            try {
+                payload = JSON.parse(text);
+            } catch (_error) {
+                payload = null;
             }
-            if (!payload || typeof payload !== "object") {
-                payload = { success: false, error: "پاسخ نامعتبر از سرور دریافت شد." };
-            }
-            payload.httpStatus = response.status;
-            return payload;
-        });
+        }
+        if (!payload || typeof payload !== "object") {
+            payload = { success: false, error: "پاسخ نامعتبر از سرور دریافت شد." };
+        }
+        payload.httpStatus = status;
+        return payload;
     }
 
     function loginHref() {
@@ -179,7 +178,7 @@
         });
     }
 
-    function fetchBuffer(url, options, timeoutMs) {
+    function fetchBuffer(url, options, timeoutMs, anyStatus) {
         var controller = typeof AbortController === "function" ? new AbortController() : null;
         var timer = 0;
         var timeout = new Promise(function (_resolve, reject) {
@@ -192,7 +191,7 @@
         });
         var load = fetch(url, Object.assign({ credentials: "same-origin" }, options,
             controller ? { signal: controller.signal } : {})).then(function (response) {
-            if (!response.ok) {
+            if (!response.ok && !anyStatus) {
                 throw new Error("HTTP " + response.status);
             }
             return response.arrayBuffer().then(function (buffer) {
@@ -258,19 +257,49 @@
         });
     }
 
-    function fetchWithTimeout(url, options, timeoutMs) {
-        if (typeof AbortController !== "function") {
-            return fetch(url, options);
+    function fetchExamAnswer(from, attemptsLeft) {
+        var query = queryWithCohort();
+        query.set("pieces", "1");
+        if (from) {
+            query.set("from", String(from));
         }
+        return fetchBuffer("/api/exams_api.php?" + query.toString(), {
+            method: "GET",
+            cache: "no-store",
+            headers: { Accept: "application/json" }
+        }, EXAM_ANSWER_TIMEOUT_MS, true).then(function (result) {
+            return parseJson(new TextDecoder("utf-8").decode(result.buffer), result.status);
+        }).catch(function (error) {
+            if (attemptsLeft > 0) {
+                return fetchExamAnswer(from, attemptsLeft - 1);
+            }
+            throw error;
+        });
+    }
 
-        var controller = new AbortController();
-        var requestOptions = Object.assign({}, options || {}, { signal: controller.signal });
-        var timer = window.setTimeout(function () {
-            controller.abort();
-        }, Math.max(1000, Number(timeoutMs) || 20000));
-
-        return fetch(url, requestOptions).finally(function () {
-            window.clearTimeout(timer);
+    // A large exam comes in several answers; the questions are joined here.
+    function fetchWholeExam() {
+        return fetchExamAnswer(0, 1).then(function (payload) {
+            if (!payload.success || !payload.exam) {
+                return payload;
+            }
+            var exam = payload.exam;
+            function more() {
+                var next = Number(exam.questionsNext) || 0;
+                if (!next) {
+                    return payload;
+                }
+                return fetchExamAnswer(next, 2).then(function (piece) {
+                    var added = piece.success && piece.exam && piece.exam.questions;
+                    if (!Array.isArray(added) || !added.length || piece.exam.questionsTotal !== exam.questionsTotal) {
+                        throw new Error("سؤال‌های آزمون کامل دریافت نشد. دوباره تلاش کنید.");
+                    }
+                    exam.questions = exam.questions.concat(added);
+                    exam.questionsNext = piece.exam.questionsNext;
+                    return more();
+                });
+            }
+            return more();
         });
     }
 
@@ -280,12 +309,7 @@
         }
         started = true;
         renderLoading();
-        fetchWithTimeout("/api/exams_api.php?" + queryWithCohort().toString(), {
-            method: "GET",
-            cache: "no-store",
-            credentials: "same-origin",
-            headers: { Accept: "application/json" }
-        }, 20000).then(parseJson).then(function (payload) {
+        fetchWholeExam().then(function (payload) {
             if (payload && payload.success && payload.exam) {
                 mountExam(payload.exam);
                 return;
@@ -316,7 +340,7 @@
             }
             throw new Error((payload && payload.error) || "بارگذاری آزمون انجام نشد.");
         }).catch(function (error) {
-            if (error && error.name === "AbortError") {
+            if (error && (error.name === "AbortError" || error.message === "timeout")) {
                 renderFailure("پاسخ سرور بیش از حد طول کشید. دوباره تلاش کنید.");
                 return;
             }
